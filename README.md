@@ -2,7 +2,7 @@
 
 **Student:** Kalynn Samples
 **Decision:** A decision I am often having to make is finding potential clients to market my IT and electrical services, I intend to create a hub of various publicly available data sources to find and eventually reach out to potential clients.
-**Website:** &lt;your .onrender.com URL&gt;
+**Website:** https://bsad6153-project.onrender.com
 
 This repository is one complete AI system, built over eight weeks: a real API, synced on a schedule into a
 PostgreSQL database, shown on a public website, with a chatbot and an agent that answer and act from your
@@ -82,7 +82,7 @@ ruff check . --fix
 
 ## Deploying on Render (Milestone 4)
 
-**Live site:** &lt;your .onrender.com URL&gt; &middot; **Deployed branch:** `milestone-4` (switch to `main` after the PR merges)
+**Live site:** https://bsad6153-project.onrender.com &middot; **Deployed branch:** `milestone-4` (switch to `main` after the PR merges)
 
 How it was deployed:
 
