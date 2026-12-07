@@ -2,7 +2,7 @@
 
 **Student:** Kalynn Samples
 **Decision:** A decision I am often having to make is finding potential clients to market my IT and electrical services, I intend to create a hub of various publicly available data sources to find and eventually reach out to potential clients.
-**Website:** &lt;your domain, from Week 4&gt;
+**Website:** https://bsad6153-project.onrender.com
 
 This repository is one complete AI system, built over eight weeks: a real API, synced on a schedule into a
 PostgreSQL database, shown on a public website, with a chatbot and an agent that answer and act from your
@@ -80,17 +80,26 @@ ruff check . --fix
 
 ---
 
-## Deploying on Render (Week 4)
+## Deploying on Render (Milestone 4)
 
-1. Claim your free domain through the GitHub Student Developer Pack.
-2. In Render, choose **New &gt; Blueprint**, pick this repository, and enter each secret when asked.
-   (`render.yaml` describes the service.) Or create a **Web Service** by hand with:
+**Live site:** https://bsad6153-project.onrender.com &middot; **Deployed branch:** `milestone-4` (switch to `main` after the PR merges)
+
+How it was deployed:
+
+1. In Render, **New &gt; Blueprint**, pick this repository and the `milestone-4` branch. `render.yaml` describes
+   the service (free plan, Python 3.12.4, `FRESHNESS_HOURS=44`).
    - Build command: `pip install -r requirements.txt`
    - Start command: `streamlit run app/streamlit_app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`
-   - Environment variables: `PYTHON_VERSION=3.12.4`, `APP_DATABASE_URL`, and later your LLM key and `APP_PASSWORD`
-3. Under **Settings &gt; Custom Domains**, add your domain, then add the DNS records Render shows you at your
-   registrar. Ask your agent to explain each record before you add it. HTTPS turns on automatically.
-4. Free services sleep when idle and take about a minute to wake. Say so on your site.
+2. When Render asks for secrets, enter only `APP_DATABASE_URL` (the read-only `app_reader` connection).
+   It lives in Render's environment settings, never in code or in this repository. `DATABASE_URL` (the owner
+   connection) is **never** put on Render. `ANTHROPIC_API_KEY` and `APP_PASSWORD` stay empty until Milestone 5.
+3. Render redeploys automatically on every push to the deployed branch, and serves the site over HTTPS.
+4. **The free plan sleeps.** After about 15 minutes with no visitors Render stops the service, and the next
+   visitor waits about a minute while it starts again. The site says so in its header and its About section.
+   This is the trade-off for free hosting; the data itself is unaffected, because the sync runs on GitHub Actions.
+
+`--server.address 0.0.0.0` lets Render's network reach the app. For local runs, `.streamlit/config.toml` sets
+`address = "localhost"`, so a copy running on your own computer is reachable only from that computer.
 
 ---
 
@@ -180,6 +189,28 @@ means a new USAC update reaches the database within about 12 hours, and if one r
 still catches up the same day. Each run makes only a few API requests (about 2 on a quiet day, 30 for a
 full re-check), far below Socrata's rate limits for a registered app token. Form 470 bidding windows last at
 least 28 days, so 12-hour-old data never costs a bidding opportunity.
+
+### Run the website (Milestone 4)
+
+```bash
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+streamlit run app/streamlit_app.py # opens http://localhost:8501
+```
+
+It needs `APP_DATABASE_URL` in `.env` (the read-only `app_reader` connection). The app answers two questions
+from `docs/app_spec.md`: which Form 470s were filed near Alva (the Q5 town list), and, for one application,
+its dates, services requested, consultant and RFP documents. Contact details are never shown.
+
+**Caching (TTL): 1 hour.** Every query is cached with `st.cache_data(ttl=3600)`.
+
+- *Too long shows stale data.* The sync runs every 12 hours. A TTL near or above that could keep showing the
+  old copy for most of a sync cycle after new data has arrived. One hour means a new sync appears on the
+  site within an hour.
+- *Too short hammers the database.* Every page view, filter change and row click runs queries. With no cache,
+  each visitor would hit the free Supabase database on every click, for data that changes only twice a day.
+  With a 1-hour TTL, each distinct query runs at most about 24 times a day, however many people visit.
+- Bid deadlines are at least 28 days out, so data that is up to an hour older than the database never costs
+  a bidding opportunity. Errors are never cached, so a brief outage clears on the next refresh.
 
 ## Credits
 
