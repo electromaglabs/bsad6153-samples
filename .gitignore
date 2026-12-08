@@ -12,6 +12,8 @@ venv/
 data/raw/
 
 # Python and editor clutter
+# Numbers working copies (e.g. evals/results/m5.numbers); the CSV is the real file
+*.numbers
 __pycache__/
 *.pyc
 .pytest_cache/
