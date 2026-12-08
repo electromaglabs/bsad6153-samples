@@ -27,4 +27,46 @@ These are the five read-only Milestone 5 tools, unchanged: `get_data_freshness`,
 It is a close call, and I chose an agent. The next step depends on what the agent finds. If the data is stale, the proposals should say so. If there are no open bids, the right move is to stop with nothing to propose. If there are open bids, the agent narrows to the ones near Alva or with a "No Preference" manufacturer, then compares what they ask for with overall equipment demand before choosing three. A user's focus ("Kansas only") also changes which tools are worth calling. The honest counter-argument is that a fixed pipeline could cover the common case: check freshness, run `find_open_bids` and `search_filings(near_alva=true)`, then make one LLM call to pick and explain three. That would be cheaper and more predictable. I keep the agent because the decline path and the user's focus would otherwise need hand-coded branches. The cost and step limits above keep the extra unpredictability bounded, and Part E measures whether it pays off.
 
 ## Proof: the database stops the agent (Part B)
-*To be filled in with the commands and their output after the roles are created.*
+Command: `python scripts/check_agent_roles.py`, run on 2026-12-08 against the Supabase database after running the agent block of `db/schema.sql` and all of `db/roles.sql`. Each test runs in its own transaction that is rolled back. The four required denials are marked **(required)**; the other lines are controls, which show the denials come from the grants and not from a broken connection.
+
+```
+=== Connected as database user: agent_writer ===
+
+SELECT from a data table (should work)
+  select count(*) from applications
+    -> OK: count = 1342
+DELETE from a data table (should fail)                           (required)
+  delete from applications
+    -> ERROR: permission denied for table applications
+INSERT a run and a proposal (run_id, content, evidence only) (should work)
+  insert into agent_runs (goal) values ('permission test') returning run_id
+    -> OK: run_id = 1
+  insert into agent_proposals (run_id, content, evidence) values (1, 'permission test', '{}') returning status
+    -> OK: status = pending
+UPDATE a proposal's status to 'accepted' (should fail)           (required)
+  update agent_proposals set status = 'accepted', reviewed_at = now()
+    -> ERROR: permission denied for table agent_proposals
+INSERT a proposal with status = 'accepted' (should fail)         (required)
+  insert into agent_runs (goal) values ('permission test') returning run_id
+    -> OK: run_id = 2
+  insert into agent_proposals (run_id, content, evidence, status, reviewed_at) values (2, 'permission test', '{}', 'accepted', now())
+    -> ERROR: permission denied for table agent_proposals
+
+=== Connected as database user: app_reader ===
+
+SELECT proposals (should work)
+  select count(*) from agent_proposals
+    -> OK: count = 0
+UPDATE the review columns (status, reviewed_at, reviewer_note) (should work)
+  update agent_proposals set status = 'rejected', reviewed_at = now(), reviewer_note = 'permission test' where false
+    -> OK: 0 rows affected
+UPDATE a proposal's content (should fail)                        (required)
+  update agent_proposals set content = 'changed by the website'
+    -> ERROR: permission denied for table agent_proposals
+DELETE a proposal (should fail)
+  delete from agent_proposals
+    -> ERROR: permission denied for table agent_proposals
+
+[ok] agent_writer can't change data or approve proposals; app_reader can review but not edit.
+```
+("-> rolled back" after each test is omitted here.) Every test was rolled back, so no rows were kept. The identity counter still moved, though: rolled-back inserts use up their IDs, so the agent's first real run will not be run 1.

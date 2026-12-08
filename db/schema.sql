@@ -151,3 +151,50 @@ create index sync_runs_status_started_at_idx on sync_runs (status, started_at de
 
 -- Same protection as the data tables: Row Level Security on, readable only through policies.
 alter table sync_runs enable row level security;
+
+-- ---------------------------------------------------------------------------
+-- Agent tables (Milestone 6). See docs/agent_design.md.
+--
+-- agent_runs: one row per click of "Run agent". The agent inserts the row as 'running' when the
+-- run starts and updates it as it goes, so a run that crashes still leaves a row and its trace.
+-- agent_proposals: what the agent suggests. Every proposal starts 'pending'; only a person,
+-- through the website's review page (app_reader), can accept or reject it.
+--
+-- If your database already has the tables above, run only this block (from "create table
+-- agent_runs" to the end) in the Supabase SQL editor, then run db/roles.sql again.
+-- ---------------------------------------------------------------------------
+create table agent_runs (
+    run_id       bigint generated always as identity primary key,
+    started_at   timestamptz not null default now(),
+    finished_at  timestamptz,
+    status       text not null default 'running'
+                 check (status in ('running', 'completed', 'declined',
+                                   'stopped_steps', 'stopped_cost', 'stopped_time', 'failed')),
+    goal         text not null check (length(goal) between 1 and 1000),
+    steps        jsonb not null default '[]'::jsonb check (jsonb_typeof(steps) = 'array'),  -- full trace
+    tokens_in    integer not null default 0 check (tokens_in >= 0),
+    tokens_out   integer not null default 0 check (tokens_out >= 0),
+    cost_usd     numeric(10, 6) not null default 0 check (cost_usd >= 0),
+    check (finished_at is null or finished_at >= started_at),
+    check ((status = 'running') = (finished_at is null))   -- finished runs have an end time
+);
+
+create table agent_proposals (
+    proposal_id    bigint generated always as identity primary key,
+    run_id         bigint not null references agent_runs (run_id),
+    created_at     timestamptz not null default now(),
+    content        text not null check (length(content) between 1 and 4000),
+    evidence       jsonb not null check (jsonb_typeof(evidence) = 'object'),  -- record IDs + tool calls
+    status         text not null default 'pending' check (status in ('pending', 'accepted', 'rejected')),
+    reviewed_at    timestamptz,
+    reviewer_note  text check (length(reviewer_note) <= 1000),
+    check ((status = 'pending') = (reviewed_at is null))  -- a decision always has a time, and only a decision
+);
+
+-- The review page lists proposals newest first and by run.
+create index agent_runs_started_at_idx on agent_runs (started_at desc);
+create index agent_proposals_run_id_idx on agent_proposals (run_id);
+create index agent_proposals_status_created_at_idx on agent_proposals (status, created_at desc);
+
+alter table agent_runs enable row level security;
+alter table agent_proposals enable row level security;
