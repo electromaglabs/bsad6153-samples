@@ -17,6 +17,8 @@ Safety rules this file enforces IN CODE (docs/chatbot_rules.md lists every rule 
   * Errors never reach the visitor raw. Each becomes a friendly message; details go to the server log.
   * Session memory resends only earlier questions and final answers (never raw tool results), and only
     the last MAX_HISTORY_TURNS exchanges, so cost per question stays bounded.
+  * A tool call repeated with the exact same arguments within one question is not run again; the
+    model gets a short error instead (Milestone 5: Q05 repeated one search five times).
   * Grounding (Part C): the stale-data warning and the "Sources:" footer are written by this code from
     the database and the trace, not by the model, so the model can't skip or misstate them.
 """
@@ -452,7 +454,8 @@ TOOLS = [
             "Lists certified Form 470 applications filed (certified) in the last N months, newest first, "
             "with applicant, city, state, certified date, bid deadline, consultant name, and items "
             "requested, whether or not bidding is still open. Use for 'who filed recently', 'near Alva', "
-            "or 'filed without a consultant'. Never returns contact details. "
+            "or 'filed without a consultant'. Set near_alva=true whenever the user says 'near Alva', "
+            "'near me', 'nearby', or 'around Alva'. Never returns contact details. "
             f"Returns at most {MAX_ROWS} rows plus total_matching, the full count."
         ),
         "input_schema": {
@@ -575,6 +578,24 @@ def run_tool(name, arguments):
 # ---------------------------------------------------------------------------
 # The chatbot
 # ---------------------------------------------------------------------------
+REPEATED_CALL_ERROR = "Repeated call: same tool and arguments as an earlier call, so it was not run again."
+
+
+def _call_key(name, arguments):
+    """Identifies a call by tool name and exact arguments (key order doesn't matter)."""
+    return name, json.dumps(arguments or {}, sort_keys=True, default=str)
+
+
+def repeated_call(name, arguments):
+    """Answer a repeated call without touching the database. Returns (text for the model, ToolCall)."""
+    call = ToolCall(name=name, arguments=dict(arguments or {}), error=REPEATED_CALL_ERROR)
+    text = (
+        f"You already called {name} with these exact arguments in this turn; its result is above. "
+        "Change the arguments (for example, add a filter the question asks for) or answer from what you have."
+    )
+    return text, call
+
+
 # ---------------------------------------------------------------------------
 # Grounding, enforced in code (docs/chatbot_rules.md)
 # ---------------------------------------------------------------------------
@@ -615,7 +636,8 @@ def stale_warning(freshness):
 
 
 def _format_arguments(arguments):
-    return ", ".join(f"{key}={json.dumps(value)}" for key, value in arguments.items())
+    """Arguments in alphabetical order, so the same call always reads the same way."""
+    return ", ".join(f"{key}={json.dumps(value)}" for key, value in sorted(arguments.items()))
 
 
 def sources_line(tool_calls):
@@ -625,6 +647,9 @@ def sources_line(tool_calls):
     parts = []
     for call in tool_calls:
         label = f"{call.name}({_format_arguments(call.arguments)})"
+        if call.error == REPEATED_CALL_ERROR:
+            parts.append(f"{label} → repeated call, not run again")
+            continue
         if call.error:
             parts.append(f"{label} → error: {call.error}")
             continue
@@ -639,7 +664,11 @@ def sources_line(tool_calls):
         elif call.row_count:
             count += " (aggregate counts, no record IDs)"
         parts.append(f"{label} → {count}")
-    return "Sources: " + " · ".join(parts)
+    # Identical entries (e.g. repeated calls) are shown once with a count, in first-seen order.
+    counts = {}
+    for part in parts:
+        counts[part] = counts.get(part, 0) + 1
+    return "Sources: " + " · ".join(part + (f" × {n}" if n > 1 else "") for part, n in counts.items())
 
 
 # A "Sources" line the model writes despite the prompt is removed: only the code-built one is shown.
@@ -748,6 +777,7 @@ def ask(question, history=None, client=None):
     result.freshness = current_freshness()
     result.stale_warning = stale_warning(result.freshness)
     messages = _history_messages(history) + [{"role": "user", "content": question}]
+    seen_calls = set()  # (tool name, exact arguments) already run for this question
     try:
         client = client or anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from the environment
         for step in range(1, MAX_STEPS + 1):
@@ -780,7 +810,12 @@ def ask(question, history=None, client=None):
             for block in response.content:
                 if block.type != "tool_use":
                     continue
-                text, call = run_tool(block.name, block.input)
+                key = _call_key(block.name, block.input)
+                if key in seen_calls:
+                    text, call = repeated_call(block.name, block.input)
+                else:
+                    seen_calls.add(key)
+                    text, call = run_tool(block.name, block.input)
                 result.tool_calls.append(call)
                 tool_results.append(
                     {
