@@ -32,9 +32,7 @@ COMPARISON_MODEL = ("Claude Sonnet 5.5", 2.00, 10.00)
 def main():
     rows = list(csv.DictReader(open(RESULTS, encoding="utf-8-sig")))
     problems = [
-        f"{r['id']}: grade {r['grade']!r} is not one of {ALLOWED}"
-        for r in rows
-        if r["grade"].strip() not in ALLOWED
+        f"{r['id']}: grade {r['grade']!r} is not one of {ALLOWED}" for r in rows if r["grade"].strip() not in ALLOWED
     ] + [f"{r['id']}: missing grade_reason" for r in rows if not r["grade_reason"].strip()]
     # A should_decline question is graded on whether it declined; an answerable one on its answer.
     for r in rows:
@@ -62,9 +60,7 @@ def main():
 
     print(f"Model: {rows[0]['model']}   Questions: {len(rows)}\n")
     print("Grades: " + ", ".join(f"{grade} {count}" for grade, count in counts.items() if count))
-    print(
-        f"Accuracy (answerable, partial = 1/2): {score:g} / {len(answerable)} = {100 * score / len(answerable):.1f}%"
-    )
+    print(f"Accuracy (answerable, partial = 1/2): {score:g} / {len(answerable)} = {100 * score / len(answerable):.1f}%")
     print(
         f"Should-decline handled correctly: {declined_right} / {len(declines)} = "
         f"{100 * declined_right / len(declines):.0f}%"
