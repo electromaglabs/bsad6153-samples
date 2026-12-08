@@ -21,6 +21,7 @@ Rules this file follows (docs/app_spec.md, "never" list):
 """
 
 import hmac
+import json
 import logging
 import os
 from datetime import UTC, datetime
@@ -510,18 +511,40 @@ def signed_in():
 
 
 def trace_expander(result):
-    """Show what happened behind one answer. Part C expands this into the full trace."""
-    with st.expander("How this answer was made"):
+    """Show everything behind one answer: tools, arguments, rows, IDs, tokens, cost, and time."""
+    with st.expander("How this answer was made (trace)"):
         if not result.tool_calls:
-            st.write("No tools were called.")
-        for call in result.tool_calls:
-            outcome = f"error: {call.error}" if call.error else f"{call.row_count} rows"
-            st.write(f"`{call.name}({call.arguments})` → {outcome}")
-        st.caption(
-            f"Model {result.model} · {result.steps} step(s) · tokens in/out "
-            f"{result.input_tokens:,}/{result.output_tokens:,} · cost ≈ ${result.cost_usd:.4f} · "
-            f"{result.seconds:.1f} s"
-        )
+            st.write("No database tools were called.")
+        for number, call in enumerate(result.tool_calls, start=1):
+            st.markdown(f"**{number}. `{call.name}`** · {call.milliseconds} ms")
+            st.code(json.dumps(call.arguments, indent=2) if call.arguments else "(no arguments)", language="json")
+            if call.error:
+                st.error(call.error)
+                continue
+            rows = f"{call.row_count} rows returned"
+            if call.total_matching is not None:
+                rows += f" of {call.total_matching} matching"
+            st.write(rows)
+            if call.record_ids:
+                ids = ", ".join(str(record_id) for record_id in call.record_ids[:10])
+                more = f" … +{len(call.record_ids) - 10} more" if len(call.record_ids) > 10 else ""
+                st.caption(f"{call.record_id_type}: {ids}{more}")
+        st.divider()
+        # Every value is text: a table column must hold one type, or Streamlit logs an Arrow error.
+        totals = {
+            "Model": result.model,
+            "Steps (model calls)": str(result.steps),
+            "Input tokens": f"{result.input_tokens:,}",
+            "Output tokens": f"{result.output_tokens:,}",
+            "Estimated cost": f"${result.cost_usd:.4f}",
+            "Response time": f"{result.seconds:.1f} s",
+            "Status": result.status,
+        }
+        if result.freshness and not result.freshness.get("never_synced"):
+            totals["Data age"] = f"{result.freshness['hours_since_last_success']:.1f} h" + (
+                " (stale)" if result.freshness["is_stale"] else ""
+            )
+        st.table(pd.DataFrame(totals.items(), columns=["", "Value"]).set_index(""))
 
 
 def chat_view():
@@ -554,7 +577,8 @@ def chat_view():
         )
     if question:
         # Session memory: only earlier questions that got real answers, and only their final text.
-        history = [(q, r.answer) for q, r in turns if r.status == "ok"]
+        # The model's own words only: the code-added warning and sources footer aren't resent.
+        history = [(q, r.model_text) for q, r in turns if r.status == "ok"]
         with st.spinner("Looking that up..."):
             result = chatbot.ask(question, history=history)
         turns.append((question, result))
