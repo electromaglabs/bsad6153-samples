@@ -45,11 +45,11 @@ Only two entries were timed live; the rest, including E-Rate, are estimates and 
 | GitHub Actions sync, twice a day (public repo) | $0 |
 | Render website (free tier; sleeps when idle) | $0 |
 | USAC Socrata API (free app token) | $0 |
-| Chatbot, Claude Sonnet 5.5 at $2 / $10 per million input / output tokens: 10 questions a day × (~6,000 input + ~800 output tokens) ≈ $0.02 per question | ~$6 |
+| Chatbot, Claude Haiku 5.5 at $0.10 / $0.50 per million input / output tokens: **measured** $0.0019 per question (Milestone 5 evaluation, avg 15,542 input + 764 output tokens) × 20 questions a session × one session a week ≈ 87 questions | ~$0.17 |
 | Weekly agent: ~20 new forms × (~8,000 input + ~600 output tokens) | ~$2 |
-| **Total** | **~$8** |
+| **Total** | **~$2.17** |
 
-**Assumptions:** pricing from Anthropic's pricing page, checked 2026-11-18. Question volume is my own use; public visitors can't reach the chatbot without `APP_PASSWORD`. Milestone 5 replaces these estimates with measured token costs.
+**Assumptions:** pricing from Anthropic's pricing page, checked 2026-11-18 (Haiku 5.5 checked 2026-12-07). Question volume is my own use; public visitors can't reach the chatbot without `APP_PASSWORD`. **Updated in Milestone 5:** the chatbot line now uses the measured cost per question from `docs/eval_m5.md`; I switched from Sonnet 5.5 to Haiku 5.5, which gave similar answers at about 1/20 of the price (the same tokens on Sonnet 5.5 would be ~$3.36 a month). The agent line is still a Sonnet-based estimate until Milestone 6.
 
 **Hard cap:** $20 of prepaid Anthropic API credit with **auto-reload off**, bought before Milestone 5. API credit is separate from any Claude subscription.
 

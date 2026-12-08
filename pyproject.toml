@@ -22,4 +22,5 @@ quote-style = "double"
 [tool.ruff.lint.isort]
 # ingest/sync.py imports these two modules from the ingest/ folder. Marking them as our own
 # ("first-party") keeps them in their own group after the installed packages.
-known-first-party = ["fetch", "load"]
+# app/streamlit_app.py imports chatbot from the app/ folder the same way.
+known-first-party = ["fetch", "load", "chatbot"]
