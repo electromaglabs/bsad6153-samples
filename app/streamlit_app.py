@@ -52,12 +52,8 @@ LOCAL_TZ = ZoneInfo("America/Chicago")  # Shown to visitors; NexTech is in Oklah
 
 ASSETS = Path(__file__).parent / "assets"
 
-# "Near me" = about an hour from Alva, OK. Same list as Q5 in db/queries.sql.
-NEAR_ME_TOWNS = [
-    "ALVA, OK", "WAYNOKA, OK", "CHEROKEE, OK", "BURLINGTON, OK", "ALINE, OK", "FAIRVIEW, OK",
-    "ENID, OK", "KREMLIN, OK", "LAHOMA, OK", "DRUMMOND, OK", "RINGWOOD, OK", "WOODWARD, OK",
-    "BUFFALO, OK", "SEILING, OK", "MEDICINE LODGE, KS", "KIOWA, KS", "COLDWATER, KS",
-]  # fmt: skip
+# "Near me" = about an hour from Alva, OK. One list, shared with the chatbot (app/chatbot.py).
+NEAR_ME_TOWNS = chatbot.NEAR_ALVA_TOWNS
 
 # Shared SQL pieces. These are fixed text written here, never built from visitor input.
 # consulting_firm_data is packed as {name|registration number|phone|email}: keep the name only.

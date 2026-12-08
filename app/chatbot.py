@@ -40,24 +40,45 @@ log = logging.getLogger("nextech_chatbot")
 # ---------------------------------------------------------------------------
 # Limits and prices (part of the spending controls)
 # ---------------------------------------------------------------------------
-MODEL = "claude-sonnet-5-5"
-MAX_TOKENS_CAP = 1500  # the most any one response may use
+MODEL = "claude-haiku-5-5"  # switched from claude-sonnet-5-5 to cut cost (Milestone 5)
+MAX_TOKENS_CAP = 2500  # the most any one response may use (fits a 15-row table plus sources)
 # CHAT_MAX_TOKENS may LOWER the cap (used to test the cut-off message), never raise it.
 MAX_TOKENS = min(int(os.environ.get("CHAT_MAX_TOKENS", MAX_TOKENS_CAP)), MAX_TOKENS_CAP)
 MAX_STEPS = 6  # model calls per question; the loop stops here whatever the model wants
 MAX_QUESTION_CHARS = 1000
 MAX_MESSAGES_PER_SESSION = 20
 MAX_HISTORY_TURNS = 6  # earlier question/answer pairs resent as session memory
-MAX_ROWS = 50  # the most rows any tool may return
+# The most rows any tool may return; total_matching always gives the full count. On Sonnet 5.5, a
+# 50-row bid list once overflowed the response limit; the prompt now asks for at most 15 rows shown.
+MAX_ROWS = 50
 
 # Freshness guarantee from Milestone 3 (docs/data_dictionary.md); the website banner uses the same value.
 FRESHNESS_HOURS = float(os.environ.get("FRESHNESS_HOURS", "44"))
 LOCAL_TZ = ZoneInfo("America/Chicago")
 
-# USD per million tokens for Claude Sonnet 5.5, from Anthropic's pricing page (checked 2026-12-07).
-# Used only to estimate cost in the trace. Check again if you change MODEL.
-PRICE_INPUT_PER_MTOK = 2.00
-PRICE_OUTPUT_PER_MTOK = 10.00
+# "Today" in Oklahoma, not in UTC (the database's clock). Fixed SQL text, never built from input.
+TODAY_SQL = "(now() at time zone 'America/Chicago')::date"
+# consulting_firm_data is packed as {name|registration number|phone|email}: tools keep the NAME only.
+CONSULTANT_NAME_SQL = (
+    "coalesce(nullif(split_part(trim(both '{}' from a.consulting_firm_data), '|', 1), ''), '(no consultant)')"
+)
+# "Near Alva" = a hand-made list of towns about an hour's drive from Alva, OK (golden question Q05).
+# It is an approximation, not a measured drive time. The website imports this same list.
+NEAR_ALVA_TOWNS = [
+    "ALVA, OK", "WAYNOKA, OK", "CHEROKEE, OK", "BURLINGTON, OK", "ALINE, OK", "FAIRVIEW, OK",
+    "ENID, OK", "KREMLIN, OK", "LAHOMA, OK", "DRUMMOND, OK", "RINGWOOD, OK", "WOODWARD, OK",
+    "BUFFALO, OK", "SEILING, OK", "MEDICINE LODGE, KS", "KIOWA, KS", "COLDWATER, KS",
+]  # fmt: skip
+STATES = ["OK", "KS"]  # the only states the sync downloads (ingest/fetch.py)
+FUNDING_YEARS = [2026, 2027]
+IN_PROGRESS_NOTE = "Funding year 2027's filing season is still in progress, so its counts are incomplete."
+
+# USD per million tokens for Claude Haiku 5.5, from Anthropic's pricing page (checked 2026-12-07).
+# Used only to estimate cost in the trace. These rates apply to prompts up to 100,000 tokens; above
+# that, Haiku 5.5 charges five times as much ($0.50 / $2.50). Our prompts stay far below 100,000.
+# Check again if you change MODEL. (Sonnet 5.5 was $2.00 / $10.00.)
+PRICE_INPUT_PER_MTOK = 0.10
+PRICE_OUTPUT_PER_MTOK = 0.50
 
 # Friendly messages: the only error text a visitor ever sees.
 MESSAGES = {
@@ -131,6 +152,43 @@ def _query(sql, params=None):
 # Tools. Each one: validate inputs, run fixed SQL, cap rows, return the IDs of the records used.
 # The model chooses tools by reading these names and descriptions, so they are part of the logic.
 # ---------------------------------------------------------------------------
+def _check_int(name, value, low, high):
+    """None is allowed (it means 'no filter'); otherwise a whole number from low to high."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise ToolInputError(f"{name} must be a whole number from {low} to {high}")
+    return value
+
+
+def _check_choice(name, value, choices):
+    if value is None:
+        return None
+    if value not in choices:
+        raise ToolInputError(f"{name} must be one of {choices}")
+    return value
+
+
+def _check_bool(name, value):
+    if not isinstance(value, bool):
+        raise ToolInputError(f"{name} must be true or false")
+    return value
+
+
+def _lookup_result(rows, filters):
+    """Package rows from an application-level lookup: IDs are application numbers."""
+    total = rows[0]["total_matching"] if rows else 0
+    for row in rows:
+        del row["total_matching"]
+    return {
+        "rows": rows,
+        "record_ids": [row["application_number"] for row in rows],
+        "record_id_type": "application_number",
+        "total_matching": total,
+        "filters": filters,
+    }
+
+
 def get_data_freshness():
     rows = _query(
         """
@@ -151,8 +209,192 @@ def get_data_freshness():
     row["hours_since_last_success"] = round(hours_old, 1)
     row["freshness_guarantee_hours"] = FRESHNESS_HOURS
     row["is_stale"] = hours_old > FRESHNESS_HOURS
-    return {"rows": [row], "record_ids": [row["run_id"]]}
+    return {"rows": [row], "record_ids": [row["run_id"]], "record_id_type": "sync run_id"}
 
+
+def find_open_bids(days_ahead=None, state=None, no_preference_only=False):
+    days_ahead = _check_int("days_ahead", days_ahead, 1, 365)
+    state = _check_choice("state", state, STATES)
+    no_preference_only = _check_bool("no_preference_only", no_preference_only)
+    rows = _query(
+        f"""
+        select
+            a.application_number,
+            ap.name                                     as applicant,
+            initcap(ap.city)                            as city,
+            ap.state,
+            a.funding_year,
+            a.allowable_contract_date                   as bid_deadline,
+            a.allowable_contract_date - {TODAY_SQL}     as days_left,
+            coalesce(string_agg(distinct
+                sr.function || coalesce(' (' || sr.quantity || ' ' || sr.unit || ')', '')
+                || coalesce(', manufacturer: ' || nullif(sr.manufacturer, ''), ''),
+                '; ') filter (where not %(np)s or sr.manufacturer = 'No Preference'), '') as requested,
+            count(*) over ()                            as total_matching
+        from applications a
+        join applicants ap            on ap.applicant_id = a.applicant_id
+        left join service_requests sr on sr.application_id = a.application_id
+        where a.status = 'Certified'
+          and a.allowable_contract_date >= {TODAY_SQL}
+          and (%(days)s::int is null or a.allowable_contract_date <= {TODAY_SQL} + %(days)s::int)
+          and (%(state)s::text is null or ap.state = %(state)s::text)
+          and (not %(np)s or exists (
+                select 1 from service_requests s2
+                where s2.application_id = a.application_id and s2.manufacturer = 'No Preference'))
+        group by a.application_id, ap.applicant_id
+        order by a.allowable_contract_date, ap.name
+        limit {MAX_ROWS}
+        """,
+        {"days": days_ahead, "state": state, "np": no_preference_only},
+    )
+    filters = {"days_ahead": days_ahead, "state": state, "no_preference_only": no_preference_only}
+    return _lookup_result(rows, filters)
+
+
+def search_filings(near_alva=False, state=None, months=12, without_consultant=False):
+    near_alva = _check_bool("near_alva", near_alva)
+    state = _check_choice("state", state, STATES)
+    months = _check_int("months", 12 if months is None else months, 1, 24)
+    without_consultant = _check_bool("without_consultant", without_consultant)
+    rows = _query(
+        f"""
+        select
+            a.application_number,
+            ap.name                                     as applicant,
+            initcap(ap.city)                            as city,
+            ap.state,
+            a.funding_year,
+            (a.certified_at at time zone 'America/New_York')::date as certified,
+            a.allowable_contract_date                   as bid_deadline,
+            {CONSULTANT_NAME_SQL}                       as consultant,
+            coalesce(string_agg(distinct sr.function, '; ' order by sr.function), '') as requested,
+            count(*) over ()                            as total_matching
+        from applications a
+        join applicants ap            on ap.applicant_id = a.applicant_id
+        left join service_requests sr on sr.application_id = a.application_id
+        where a.status = 'Certified'
+          and a.certified_at >= now() - make_interval(months => %(months)s)
+          and (not %(near)s or upper(ap.city) || ', ' || ap.state = any(%(towns)s))
+          and (%(state)s::text is null or ap.state = %(state)s::text)
+          and (not %(no_consultant)s or a.consulting_firm_data is null)
+        group by a.application_id, ap.applicant_id
+        order by a.certified_at desc
+        limit {MAX_ROWS}
+        """,
+        {
+            "months": months,
+            "near": near_alva,
+            "towns": NEAR_ALVA_TOWNS,
+            "state": state,
+            "no_consultant": without_consultant,
+        },
+    )
+    filters = {"near_alva": near_alva, "state": state, "months": months, "without_consultant": without_consultant}
+    result = _lookup_result(rows, filters)
+    if near_alva:
+        result["note"] = "'Near Alva' is a hand-made list of towns, not a measured drive time."
+    return result
+
+
+def get_equipment_demand(service_category="Category 2", top_n=15):
+    service_category = _check_choice("service_category", service_category, ["Category 1", "Category 2"])
+    top_n = _check_int("top_n", 15 if top_n is None else top_n, 1, 25)
+    rows = _query(
+        """
+        select
+            sr.function,
+            count(distinct a.application_id) filter (where a.funding_year = 2026) as applications_fy2026,
+            count(distinct a.application_id) filter (where a.funding_year = 2027) as applications_fy2027,
+            count(distinct a.application_id)                                       as applications_total,
+            (select count(distinct s2.application_id) from service_requests s2
+              where s2.service_category = %(cat)s)                                 as applications_counted
+        from service_requests sr
+        join applications a on a.application_id = sr.application_id
+        where sr.service_category = %(cat)s
+        group by sr.function
+        order by applications_total desc, sr.function
+        limit %(top)s
+        """,
+        {"cat": service_category, "top": top_n},
+    )
+    counted = rows[0]["applications_counted"] if rows else 0
+    for row in rows:
+        del row["applications_counted"]
+    return {
+        "rows": rows,
+        "record_ids": [],
+        "record_id_type": "none (aggregate; see applications_counted)",
+        "applications_counted": counted,
+        "filters": {"service_category": service_category, "top_n": top_n},
+        "note": "Counts are applications (Form 470s), not line items. " + IN_PROGRESS_NOTE,
+    }
+
+
+# Fixed SQL for each group_by choice. The model picks a KEY; it never supplies SQL text.
+# {where} is filled in by count_applications. The consultant entry is an f-string (to insert
+# CONSULTANT_NAME_SQL), so it writes {{where}} to produce the literal text {where}.
+_COUNT_SQL = {
+    "total": """
+        select count(*) as applications, count(distinct a.applicant_id) as applicants
+        from applications a {where}""",
+    "state_and_year": """
+        select ap.state, a.funding_year, count(*) as applications, count(distinct ap.applicant_id) as applicants
+        from applications a join applicants ap on ap.applicant_id = a.applicant_id {where}
+        group by ap.state, a.funding_year order by a.funding_year, ap.state""",
+    "certified_month": """
+        select to_char(date_trunc('month', a.certified_at at time zone 'America/New_York'), 'YYYY-MM')
+               as month_certified, count(*) as applications
+        from applications a {where}
+        group by 1 order by 1""",
+    "consultant": f"""
+        select {CONSULTANT_NAME_SQL} as consultant, count(*) as applications,
+               round(100.0 * count(*) / sum(count(*)) over (), 1) as percent_of_applications
+        from applications a {{where}}
+        group by 1 order by applications desc, 1""",
+    "repeat_filers": """
+        select ap.billed_entity_number, ap.name as applicant, initcap(ap.city) as city, ap.state,
+               count(distinct a.funding_year) as funding_years, count(*) as applications,
+               count(*) over () as total_repeat_filers
+        from applications a join applicants ap on ap.applicant_id = a.applicant_id {where}
+        group by ap.applicant_id having count(distinct a.funding_year) >= 2
+        order by applications desc, ap.name""",
+}
+_COUNT_WHERE = """
+        where (%(fy)s::int is null or a.funding_year = %(fy)s::int)
+          and (%(days)s::int is null or a.first_seen_at >= now() - make_interval(days => %(days)s::int))"""
+
+
+def count_applications(group_by="total", funding_year=None, first_seen_within_days=None):
+    group_by = _check_choice("group_by", group_by, list(_COUNT_SQL))
+    if group_by is None:
+        raise ToolInputError(f"group_by must be one of {list(_COUNT_SQL)}")
+    funding_year = _check_choice("funding_year", funding_year, FUNDING_YEARS)
+    first_seen_within_days = _check_int("first_seen_within_days", first_seen_within_days, 1, 90)
+    if group_by == "repeat_filers" and funding_year is not None:
+        raise ToolInputError("funding_year can't be combined with repeat_filers (it needs both years)")
+    # str.replace, not str.format: the consultant SQL contains a literal {} that format would misread.
+    sql = _COUNT_SQL[group_by].replace("{where}", _COUNT_WHERE) + f"\n        limit {MAX_ROWS}"
+    rows = _query(sql, {"fy": funding_year, "days": first_seen_within_days})
+    filters = {"group_by": group_by, "funding_year": funding_year, "first_seen_within_days": first_seen_within_days}
+    result = {"rows": rows, "record_ids": [], "record_id_type": "none (aggregate counts)", "filters": filters}
+    if group_by == "repeat_filers":
+        result["total_matching"] = rows[0]["total_repeat_filers"] if rows else 0
+        for row in rows:
+            del row["total_repeat_filers"]
+        result["record_ids"] = [row["billed_entity_number"] for row in rows]
+        result["record_id_type"] = "billed_entity_number (applicant)"
+    elif group_by == "consultant":
+        result["note"] = "Shows the top consulting firms by number of applications; '(no consultant)' = filed directly."
+    if group_by in ("state_and_year", "certified_month") and funding_year != 2026:
+        result["note"] = IN_PROGRESS_NOTE
+    return result
+
+
+_NULLABLE_STATE = {
+    "type": "string",
+    "enum": STATES,
+    "description": "Limit to one state: OK or KS. Leave out for both states.",
+}
 
 TOOLS = [
     {
@@ -166,9 +408,130 @@ TOOLS = [
         "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
         "strict": True,
     },
+    {
+        "name": "find_open_bids",
+        "description": (
+            "Lists Form 470 applications that are still open for bidding (certified, and the allowable "
+            "contract date, i.e. the bid deadline, is today or later), soonest deadline first, with "
+            "applicant, city, state, deadline, days left, and the items requested. Use for 'what can I bid "
+            "on', 'which bids close soon', or brand-neutral ('No Preference' manufacturer) requests. "
+            f"Returns at most {MAX_ROWS} rows plus total_matching, the full count."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "days_ahead": {
+                    "type": "integer",
+                    "description": "Only bids whose deadline is within this many days from today, 1 to 365. "
+                    "Leave out for every open bid.",
+                },
+                "state": _NULLABLE_STATE,
+                "no_preference_only": {
+                    "type": "boolean",
+                    "description": "true = only applications with at least one request whose manufacturer is "
+                    "exactly 'No Preference', and list only those requests. Default false.",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "search_filings",
+        "description": (
+            "Lists certified Form 470 applications filed (certified) in the last N months, newest first, "
+            "with applicant, city, state, certified date, bid deadline, consultant name, and items "
+            "requested, whether or not bidding is still open. Use for 'who filed recently', 'near Alva', "
+            "or 'filed without a consultant'. Never returns contact details. "
+            f"Returns at most {MAX_ROWS} rows plus total_matching, the full count."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "near_alva": {
+                    "type": "boolean",
+                    "description": "true = only the hand-made list of 17 towns about an hour from Alva, OK. "
+                    "Default false.",
+                },
+                "state": _NULLABLE_STATE,
+                "months": {"type": "integer", "description": "Look back this many months, 1 to 24. Default 12."},
+                "without_consultant": {
+                    "type": "boolean",
+                    "description": "true = only applications filed directly, with no E-Rate consultant. Default false.",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "get_equipment_demand",
+        "description": (
+            "Ranks the services or equipment (the 'function', e.g. Switches, Wireless Access Points) that "
+            "applications request most, counting applications rather than line items, with separate counts "
+            "for funding years 2026 and 2027 so demand can be compared between years."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "service_category": {
+                    "type": "string",
+                    "enum": ["Category 1", "Category 2"],
+                    "description": "Category 1 = internet access and data transmission; Category 2 = "
+                    "equipment inside buildings (internal connections). Default Category 2.",
+                },
+                "top_n": {"type": "integer", "description": "How many functions to return, 1 to 25. Default 15."},
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "count_applications",
+        "description": (
+            "Counts Form 470 applications. group_by chooses the breakdown: 'total' (one overall count), "
+            "'state_and_year' (OK vs KS per funding year), 'certified_month' (applications certified per "
+            "month, US Eastern time), 'consultant' (top E-Rate consulting firms with percent of "
+            "applications; '(no consultant)' = filed directly), or 'repeat_filers' (applicants that filed "
+            "in both funding years). Use first_seen_within_days for 'new in the last N days'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "group_by": {
+                    "type": "string",
+                    "enum": list(_COUNT_SQL),
+                    "description": "The breakdown to return.",
+                },
+                "funding_year": {
+                    "type": "integer",
+                    "enum": FUNDING_YEARS,
+                    "description": "Only this funding year (2026 or 2027). Leave out for both. "
+                    "Not allowed with repeat_filers.",
+                },
+                "first_seen_within_days": {
+                    "type": "integer",
+                    "description": "Only applications this database first stored within this many days, "
+                    "1 to 90. Leave out for all.",
+                },
+            },
+            "required": ["group_by"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
 ]
 
-TOOL_FUNCTIONS = {"get_data_freshness": get_data_freshness}
+TOOL_FUNCTIONS = {
+    "get_data_freshness": get_data_freshness,
+    "find_open_bids": find_open_bids,
+    "search_filings": search_filings,
+    "get_equipment_demand": get_equipment_demand,
+    "count_applications": count_applications,
+}
 
 
 def run_tool(name, arguments):
@@ -183,9 +546,8 @@ def run_tool(name, arguments):
         rows = result["rows"][:MAX_ROWS]  # second guard; each tool's SQL also limits its rows
         call.row_count = len(rows)
         call.record_ids = list(result.get("record_ids", []))[:MAX_ROWS]
-        payload = {"row_count": len(rows), "record_ids": call.record_ids, "rows": rows}
-        if "note" in result:
-            payload["note"] = result["note"]
+        extras = {key: value for key, value in result.items() if key not in ("rows", "record_ids")}
+        payload = {"row_count": len(rows), "record_ids": call.record_ids, **extras, "rows": rows}
         text = json.dumps(payload, default=str)
     except (ToolInputError, TypeError) as error:  # TypeError: wrong or missing argument names
         call.error = f"Invalid input: {error}"
@@ -213,7 +575,9 @@ def system_prompt():
         "1. Every fact, number, name, or date in your answer must come from a tool result returned in "
         "THIS turn. Earlier messages are context for what the user means, never a source of facts.\n"
         "2. If the tools return nothing relevant, say plainly that the data doesn't answer the question.\n"
-        "3. End every answer with a 'Sources:' line naming each tool you called, its arguments, and how "
+        "3. When listing records, use a compact table, one row per record, with short cells. Show at most "
+        "15 rows (in the order the tool returned them) and always state the total, e.g. 'showing 15 of 72'.\n"
+        "4. End every answer with a 'Sources:' line naming each tool you called, its arguments, and how "
         "many records it returned."
     )
 
