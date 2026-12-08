@@ -8,6 +8,9 @@ What it answers (docs/app_spec.md):
   1. Which E-Rate Form 470 applications were filed near me (the Q5 town list)?
   2. For one application: its dates, the services it requests, its consultant, and its RFP documents.
 
+Milestone 5 adds a password sign-in (APP_PASSWORD) and, for signed-in users only, a chatbot.
+The chatbot's logic and limits live in app/chatbot.py; this file only draws it.
+
 Rules this file follows (docs/app_spec.md, "never" list):
   * It connects ONLY as the read-only role, through APP_DATABASE_URL, and opens every
     transaction READ ONLY as a second guard. It never writes.
@@ -17,6 +20,7 @@ Rules this file follows (docs/app_spec.md, "never" list):
   * Visitors never see a stack trace or a raw database error: details go to the server log only.
 """
 
+import hmac
 import logging
 import os
 from datetime import UTC, datetime
@@ -29,6 +33,8 @@ import psycopg
 import streamlit as st
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
+
+import chatbot
 
 # Locally, secrets come from .env. On Render they come from the service's environment settings.
 load_dotenv()
@@ -474,6 +480,91 @@ def detail_view(application_number):
             st.caption("Documents open on USAC's website.")
 
 
+# ---------------------------------------------------------------------------
+# Sign-in and chatbot (Milestone 5)
+# ---------------------------------------------------------------------------
+def signed_in():
+    """Password sign-in in the sidebar. The password lives in APP_PASSWORD, never in code.
+
+    Signed-out visitors still see the public lead list; only the chatbot needs sign-in.
+    """
+    expected = os.environ.get("APP_PASSWORD", "")
+    with st.sidebar:
+        if not expected:
+            st.info("Sign-in isn't set up yet, so the chatbot is off.")
+            return False
+        if st.session_state.get("signed_in"):
+            st.success("Signed in")
+            if st.button("Sign out"):
+                st.session_state.clear()  # also clears the chat and its question count
+                st.rerun()
+            return True
+        st.markdown("**Sign in to use the chatbot**")
+        with st.form("sign_in"):
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Sign in")
+        if submitted:
+            # compare_digest takes the same time whether the first or last character is wrong,
+            # so the response time doesn't hint at how much of a guess was right.
+            if hmac.compare_digest(password.encode(), expected.encode()):
+                st.session_state["signed_in"] = True
+                st.rerun()
+            st.error("Wrong password.")
+    return False
+
+
+def trace_expander(result):
+    """Show what happened behind one answer. Part C expands this into the full trace."""
+    with st.expander("How this answer was made"):
+        if not result.tool_calls:
+            st.write("No tools were called.")
+        for call in result.tool_calls:
+            outcome = f"error: {call.error}" if call.error else f"{call.row_count} rows"
+            st.write(f"`{call.name}({call.arguments})` → {outcome}")
+        st.caption(
+            f"Model {result.model} · {result.steps} step(s) · tokens in/out "
+            f"{result.input_tokens:,}/{result.output_tokens:,} · cost ≈ ${result.cost_usd:.4f} · "
+            f"{result.seconds:.1f} s"
+        )
+
+
+def chat_view():
+    st.subheader("Ask the data")
+    st.caption(
+        "Answers come only from this site's database of E-Rate Form 470 filings. "
+        f"Limit: {chatbot.MAX_MESSAGES_PER_SESSION} questions per session, "
+        f"{chatbot.MAX_QUESTION_CHARS:,} characters per question."
+    )
+    turns = st.session_state.setdefault("chat_turns", [])  # list of (question, ChatResult)
+    for question, result in turns:
+        with st.chat_message("user"):
+            st.write(question)
+        with st.chat_message("assistant"):
+            if result.status == "ok":
+                st.markdown(result.answer)
+            else:
+                st.warning(result.answer)
+            if result.sent_to_model:
+                trace_expander(result)
+
+    used = sum(1 for _, result in turns if result.sent_to_model)
+    remaining = chatbot.MAX_MESSAGES_PER_SESSION - used
+    st.caption(f"{remaining} of {chatbot.MAX_MESSAGES_PER_SESSION} questions left this session.")
+    with st.container():  # inside a container, the chat box sits here instead of the page bottom
+        question = st.chat_input(
+            "Ask about E-Rate filings..." if remaining > 0 else "Question limit reached for this session",
+            disabled=remaining <= 0,
+            max_chars=chatbot.MAX_QUESTION_CHARS,
+        )
+    if question:
+        # Session memory: only earlier questions that got real answers, and only their final text.
+        history = [(q, r.answer) for q, r in turns if r.status == "ok"]
+        with st.spinner("Looking that up..."):
+            result = chatbot.ask(question, history=history)
+        turns.append((question, result))
+        st.rerun()
+
+
 def about():
     with st.expander("About this site"):
         st.markdown(
@@ -507,6 +598,9 @@ def footer():
 # ---------------------------------------------------------------------------
 header()
 freshness_banner()
+if signed_in():
+    chat_view()
+    st.divider()
 selected_application = near_me_view()
 st.divider()
 detail_view(selected_application)
