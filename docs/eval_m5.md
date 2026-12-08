@@ -48,9 +48,11 @@ the conversation so far, input tokens grew to 139,608, making Q05 the most expen
 average) and slowest question. The answer admitted it couldn't produce the near-Alva list rather than
 inventing one. In Q09, the same model *did* call `search_filings({"near_alva": true})`.
 
-**Cause:** *Fill in, in your own words (which cause category, and why).*
-
-**What I'd change:** *Fill in.*
+**Cause:** The model did not set near_alva to true when asked for schools and libraries "near alva",
+it also called the same call several times which greatly increased the amount of input tokens,
+to remedy this, we set up repeated-call guards that deny repeated calls with the same parameters,
+repeated calls with different parameters are still allowed as this may be a genuine effort to collect
+data.
 
 ### 2. *Fill in* (suggestion: the 50-row answer cut off on Sonnet 5.5 during development)
 
@@ -84,3 +86,6 @@ evaluation measured.
 ## What I'll do next
 
 *Fill in (for example: re-test Q05 after a change, and track real per-session costs in the usage log).*
+After creating the proposed changes to remedy the errors in the Q05 request, we reran the M5 evalutations
+and found the Q05 query to be correctly using the near_alva = true, which grants use of the list of cities/
+towns that are "near alva"
