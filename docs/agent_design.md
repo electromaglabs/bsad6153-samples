@@ -13,8 +13,8 @@ A list of **proposals** in `agent_proposals`, all of which start as `pending`. E
 | Limit | Value | What happens |
 |---|---|---|
 | Steps (model calls) | 8 | The loop ends, and the run is saved with status `stopped_steps` |
-| Cost per run | $0.05 | Checked after every model call; the run is saved as `stopped_cost` |
-| Time per run | 60 seconds | Checked before every model call; the run is saved as `stopped_time` |
+| Cost per run | $0.05 | Checked after every model call; the run is saved as `stopped_cost`. The check comes after the call, so a run can go over by at most one call (about $0.002 on Haiku 5.5) |
+| Time per run | 60 seconds | Checked before every model call, and each API call may use only the time left; the run is saved as `stopped_time` |
 | Proposals per run | 3 | `save_proposal` refuses a fourth |
 | Output tokens per call | 2,500 | Same cap as the Milestone 5 chatbot |
 
