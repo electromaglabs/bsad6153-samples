@@ -440,6 +440,14 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {
+                # near_alva is listed FIRST on purpose (Milestone 6, Part E): strict tool use writes
+                # arguments in this order, so a parameter listed after near_alva could not be combined
+                # with no_preference_only, which was silently dropped (agent runs 8, 14, 15).
+                "near_alva": {
+                    "type": "boolean",
+                    "description": "true = only applicants in the towns about an hour from Alva, OK (a "
+                    "hand-made town list, not a measured drive time; includes Kansas towns). Default false.",
+                },
                 "days_ahead": {
                     "type": "integer",
                     "description": "Only bids whose deadline is within this many days from today, 1 to 365. "
@@ -450,11 +458,6 @@ TOOLS = [
                     "type": "boolean",
                     "description": "true = only applications with at least one request whose manufacturer is "
                     "exactly 'No Preference', and list only those requests. Default false.",
-                },
-                "near_alva": {
-                    "type": "boolean",
-                    "description": "true = only applicants in the towns about an hour from Alva, OK (a "
-                    "hand-made town list, not a measured drive time; includes Kansas towns). Default false.",
                 },
             },
             "required": [],
@@ -605,7 +608,8 @@ def repeated_call(name, arguments):
     call = ToolCall(name=name, arguments=dict(arguments or {}), error=REPEATED_CALL_ERROR)
     text = (
         f"You already called {name} with these exact arguments in this turn; its result is above. "
-        "Change the arguments (for example, add a filter the question asks for) or answer from what you have."
+        f"The arguments received were {json.dumps(arguments or {}, sort_keys=True, default=str)}. If you meant to "
+        "send different arguments, they did not arrive: change them, or answer from what you have."
     )
     return text, call
 

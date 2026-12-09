@@ -3,6 +3,7 @@
     python evals/run_evals.py                 # all questions -> evals/results/m5.csv + m5_review.md
     python evals/run_evals.py --only Q05,Q12  # a few questions -> a separate rerun file
     python evals/run_evals.py --overwrite     # replace an existing m5.csv (your grades would be lost)
+    python evals/run_evals.py --label m6      # a later milestone -> evals/results/m6_golden.csv (m5.csv untouched)
 
 For each question in evals/golden_questions.csv it:
   1. calls chatbot.ask(), the SAME function the website uses, with no session memory, so each
@@ -120,7 +121,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", help="Comma-separated question IDs, e.g. Q05,Q12")
     parser.add_argument("--pause", type=float, default=2.0, help="Seconds between questions (default 2)")
-    parser.add_argument("--overwrite", action="store_true", help="Replace an existing m5.csv")
+    parser.add_argument("--overwrite", action="store_true", help="Replace an existing results file")
+    parser.add_argument("--label", default="m5", help="Milestone label for the file names (default m5)")
     args = parser.parse_args()
 
     questions = list(csv.DictReader(open(QUESTIONS_FILE, encoding="utf-8")))
@@ -130,9 +132,11 @@ def main():
         if not questions:
             sys.exit(f"No questions match --only {args.only}")
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        output = RESULTS_DIR / f"m5_rerun_{stamp}.csv"
+        output = RESULTS_DIR / f"{args.label}_rerun_{stamp}.csv"
     else:
-        output = RESULTS_DIR / "m5.csv"
+        # m5.csv keeps its Milestone 5 name; later runs get _golden so they don't clash with m6.csv,
+        # which holds the agent task results (evals/run_agent_evals.py).
+        output = RESULTS_DIR / ("m5.csv" if args.label == "m5" else f"{args.label}_golden.csv")
         if output.exists() and not args.overwrite:
             sys.exit(f"{output.name} already exists and may hold your grades. Use --overwrite to replace it.")
     review = output.with_name(output.stem + "_review.md")
@@ -187,7 +191,7 @@ def main():
         writer.writeheader()
         writer.writerows(rows)
     header = (
-        f"# Milestone 5 evaluation review ({output.name})\n\n"
+        f"# {args.label.upper()} evaluation review ({output.name})\n\n"
         f"Model {chatbot.MODEL}, run {datetime.now(UTC):%Y-%m-%d %H:%M} UTC. Read each answer against the "
         "reference result and the correct behavior, then type your grade and reason into the CSV.\n\n"
         "Grades: correct, partial, wrong, declined_correctly, should_have_declined, declined_wrongly.\n\n---\n"

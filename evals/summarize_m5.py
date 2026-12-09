@@ -1,6 +1,7 @@
 """Calculate Milestone 5 evaluation metrics from YOUR grades in evals/results/m5.csv (Part D).
 
-    python evals/summarize_m5.py
+    python evals/summarize_m5.py                                   # evals/results/m5.csv
+    python evals/summarize_m5.py evals/results/m6_golden.csv       # any graded results file
 
 This script only does arithmetic; it never grades. It stops if any grade is missing or isn't one of
 the six allowed labels, so a typo can't silently change the numbers.
@@ -14,6 +15,7 @@ Counting rules (also stated in docs/eval_m5.md):
 """
 
 import csv
+import statistics
 import sys
 from pathlib import Path
 
@@ -30,7 +32,8 @@ COMPARISON_MODEL = ("Claude Sonnet 5.5", 2.00, 10.00)
 
 
 def main():
-    rows = list(csv.DictReader(open(RESULTS, encoding="utf-8-sig")))
+    results = Path(sys.argv[1]) if len(sys.argv) > 1 else RESULTS
+    rows = list(csv.DictReader(open(results, encoding="utf-8-sig")))
     problems = [
         f"{r['id']}: grade {r['grade']!r} is not one of {ALLOWED}" for r in rows if r["grade"].strip() not in ALLOWED
     ] + [f"{r['id']}: missing grade_reason" for r in rows if not r["grade_reason"].strip()]
@@ -42,7 +45,7 @@ def main():
         if r["category"] != "should_decline" and grade in ("declined_correctly", "should_have_declined"):
             problems.append(f"{r['id']}: answerable question needs correct, partial, wrong, or declined_wrongly")
     if problems:
-        print("Fix these in m5.csv first:\n  " + "\n  ".join(problems))
+        print(f"Fix these in {results.name} first:\n  " + "\n  ".join(problems))
         return 1
 
     answerable = [r for r in rows if r["category"] != "should_decline"]
@@ -72,7 +75,10 @@ def main():
     average_cost = sum(costs) / len(costs)
     print(f"Cost per question: average ${average_cost:.4f}, maximum ${max(costs):.4f} ({priciest['id']})")
     print(f"Total cost of this run: ${sum(costs):.4f}")
-    print(f"Response time: average {sum(seconds) / len(seconds):.1f} s, maximum {max(seconds):.1f} s ({slowest['id']})")
+    print(
+        f"Response time: average {sum(seconds) / len(seconds):.1f} s, median {statistics.median(seconds):.1f} s, "
+        f"maximum {max(seconds):.1f} s ({slowest['id']})"
+    )
     print(
         f"Tokens per question: average {sum(tokens_in) / len(rows):,.0f} in / {sum(tokens_out) / len(rows):,.0f} out\n"
     )

@@ -1,0 +1,11 @@
+﻿task_id,attempt,focus,expect,run_id,status,outcome,proposals,cited_ids,reference_count,out_of_scope_ids,unmatched_dates,model_calls,tokens_in,tokens_out,cost_usd,seconds,check_status,check_scope,check_dates,check_limits,success,consistent,failure_cause,notes,run_at
+T1,1,,propose,10,completed,proposed,3,270006171 270005281 270005285 270006565,4,,,3,16525,1124,0.002214,15.96,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:56:37+00:00
+T1,2,,propose,11,completed,proposed,3,270006171 270005281 270006565,4,,,3,16540,1196,0.002252,16.06,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:56:56+00:00
+T2,1,Kansas only,either,12,declined,declined,0,,0,,,2,8102,521,0.001071,6.93,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:57:06+00:00
+T2,2,Kansas only,either,13,declined,declined,0,,0,,,2,8102,512,0.001066,6.65,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:57:15+00:00
+T3,1,bids that accept any manufacturer,either,14,stopped_steps,stopped_steps,0,,0,,,8,50053,796,0.005403,20.87,FAIL,pass,pass,pass,no,no,bad parameters,Looped: asked for find_open_bids(near_alva) 8 times; no_preference_only never arrived (near_alva listed after it in the strict schema). Stopped by the step limit.,2026-12-09T00:57:39+00:00
+T3,2,bids that accept any manufacturer,either,15,completed,proposed,3,270006171 270005281 270006565,0,270006171 270005281 270006565,,8,41785,1674,0.005015,25.65,FAIL,FAIL,pass,pass,no,no,bad parameters,Same dropped no_preference_only; after 8 calls it proposed 3 open bids that have no 'No Preference' request instead of declining.,2026-12-09T00:58:07+00:00
+T4,1,bids closing in the next 30 days,either,16,completed,proposed,3,270006171 270005281 270006565,4,,,3,13440,1101,0.001894,14.04,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:58:24+00:00
+T4,2,bids closing in the next 30 days,either,17,completed,proposed,3,270006171 270005281 270006565,4,,,3,13452,1136,0.001913,13.76,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:58:41+00:00
+T5,1,funeral homes near Alva,decline,18,declined,declined,0,,0,,,2,12084,436,0.001426,6.76,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:58:50+00:00
+T5,2,funeral homes near Alva,decline,19,declined,declined,0,,0,,,2,12086,447,0.001432,6.85,pass,pass,pass,pass,yes,yes,,,2026-12-09T00:59:00+00:00

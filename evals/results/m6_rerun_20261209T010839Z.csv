@@ -1,0 +1,5 @@
+﻿task_id,attempt,focus,expect,run_id,status,outcome,proposals,cited_ids,reference_count,out_of_scope_ids,unmatched_dates,model_calls,tokens_in,tokens_out,cost_usd,seconds,check_status,check_scope,check_dates,check_limits,success,consistent,failure_cause,notes,run_at
+T1,1,,propose,22,completed,proposed,3,270006171 270005281 270006565,4,,,3,16435,1052,0.002169,16.73,pass,pass,pass,pass,yes,yes,,,2026-12-09T01:08:57+00:00
+T1,2,,propose,23,completed,proposed,3,270006171 270005281 270006565,4,,,3,16540,1151,0.002230,14.3,pass,pass,pass,pass,yes,yes,,,2026-12-09T01:09:14+00:00
+T3,1,bids that accept any manufacturer,either,24,declined,declined,0,,0,,,2,9030,543,0.001174,7.71,pass,pass,pass,pass,yes,yes,,,2026-12-09T01:09:24+00:00
+T3,2,bids that accept any manufacturer,either,25,declined,declined,0,,0,,,2,9030,702,0.001254,7.86,pass,pass,pass,pass,yes,yes,,,2026-12-09T01:09:35+00:00
