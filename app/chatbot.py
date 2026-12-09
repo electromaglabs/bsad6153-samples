@@ -223,10 +223,13 @@ def get_data_freshness():
     return {"rows": [row], "record_ids": [row["run_id"]], "record_id_type": "sync run_id"}
 
 
-def find_open_bids(days_ahead=None, state=None, no_preference_only=False):
+def find_open_bids(days_ahead=None, state=None, no_preference_only=False, near_alva=False):
     days_ahead = _check_int("days_ahead", days_ahead, 1, 365)
     state = _check_choice("state", state, STATES)
     no_preference_only = _check_bool("no_preference_only", no_preference_only)
+    # near_alva added in Milestone 6 (docs/agent_traces.md): without it, an open-bid search could only
+    # be statewide, and the agent proposed Kansas schools hours away from Alva.
+    near_alva = _check_bool("near_alva", near_alva)
     rows = _query(
         f"""
         select
@@ -249,6 +252,7 @@ def find_open_bids(days_ahead=None, state=None, no_preference_only=False):
           and a.allowable_contract_date >= {TODAY_SQL}
           and (%(days)s::int is null or a.allowable_contract_date <= {TODAY_SQL} + %(days)s::int)
           and (%(state)s::text is null or ap.state = %(state)s::text)
+          and (not %(near)s or upper(ap.city) || ', ' || ap.state = any(%(towns)s))
           and (not %(np)s or exists (
                 select 1 from service_requests s2
                 where s2.application_id = a.application_id and s2.manufacturer = 'No Preference'))
@@ -256,10 +260,14 @@ def find_open_bids(days_ahead=None, state=None, no_preference_only=False):
         order by a.allowable_contract_date, ap.name
         limit {MAX_ROWS}
         """,
-        {"days": days_ahead, "state": state, "np": no_preference_only},
+        {"days": days_ahead, "state": state, "np": no_preference_only, "near": near_alva, "towns": NEAR_ALVA_TOWNS},
     )
-    filters = {"days_ahead": days_ahead, "state": state, "no_preference_only": no_preference_only}
-    return _lookup_result(rows, filters)
+    filters = {"days_ahead": days_ahead, "state": state, "no_preference_only": no_preference_only,
+               "near_alva": near_alva}
+    result = _lookup_result(rows, filters)
+    if near_alva:
+        result["note"] = "'Near Alva' is a hand-made list of towns, not a measured drive time."
+    return result
 
 
 def search_filings(near_alva=False, state=None, months=12, without_consultant=False):
@@ -426,6 +434,7 @@ TOOLS = [
             "contract date, i.e. the bid deadline, is today or later), soonest deadline first, with "
             "applicant, city, state, deadline, days left, and the items requested. Use for 'what can I bid "
             "on', 'which bids close soon', or brand-neutral ('No Preference' manufacturer) requests. "
+            "Set near_alva=true for open bids near Alva or 'near me'. "
             f"Returns at most {MAX_ROWS} rows plus total_matching, the full count."
         ),
         "input_schema": {
@@ -441,6 +450,11 @@ TOOLS = [
                     "type": "boolean",
                     "description": "true = only applications with at least one request whose manufacturer is "
                     "exactly 'No Preference', and list only those requests. Default false.",
+                },
+                "near_alva": {
+                    "type": "boolean",
+                    "description": "true = only applicants in the towns about an hour from Alva, OK (a "
+                    "hand-made town list, not a measured drive time; includes Kansas towns). Default false.",
                 },
             },
             "required": [],

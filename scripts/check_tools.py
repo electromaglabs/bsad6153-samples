@@ -68,6 +68,23 @@ def main():
     tool = chatbot.find_open_bids(no_preference_only=True)
     check("Q07 open 'No Preference' (apps)", tool["total_matching"], len({r["application_number"] for r in ref}))
 
+    # Milestone 6: find_open_bids(near_alva=True) vs the same filter written as plain SQL.
+    with psycopg.connect(os.environ["APP_DATABASE_URL"], prepare_threshold=None) as conn:
+        conn.read_only = True
+        conn.execute("set time zone 'America/Chicago'")
+        expected = conn.execute(
+            """
+            select count(*) from applications a join applicants ap on ap.applicant_id = a.applicant_id
+            where a.status = 'Certified' and a.allowable_contract_date >= current_date
+              and upper(ap.city) || ', ' || ap.state = any(%s)
+            """,
+            (chatbot.NEAR_ALVA_TOWNS,),
+        ).fetchone()[0]
+    tool = chatbot.find_open_bids(near_alva=True)
+    check("M6 open bids near Alva (count)", tool["total_matching"], expected)
+    tool = chatbot.find_open_bids(near_alva=True, state="KS")
+    print(f"INFO  open bids near Alva in Kansas: {tool['total_matching']} (the agent's 'Kansas only' case)")
+
     ref = reference_rows("Q02")
     tool = chatbot.get_equipment_demand("Category 2", 15)
     columns = ("function", "applications_fy2026", "applications_fy2027", "applications_total")
@@ -133,6 +150,7 @@ def main():
         ("find_open_bids", {"days_ahead": True}),
         ("find_open_bids", {"state": "TX"}),
         ("find_open_bids", {"no_preference_only": "yes"}),
+        ("find_open_bids", {"near_alva": "yes"}),
         ("search_filings", {"months": 0}),
         ("search_filings", {"state": "ok"}),
         ("get_equipment_demand", {"service_category": "Category 3"}),
