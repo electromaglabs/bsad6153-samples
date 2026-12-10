@@ -198,3 +198,30 @@ create index agent_proposals_status_created_at_idx on agent_proposals (status, c
 
 alter table agent_runs enable row level security;
 alter table agent_proposals enable row level security;
+
+-- ---------------------------------------------------------------------------
+-- Daily run limit (Milestone 6, Part F, red-team R13): at most 40 agent runs in any 24 hours.
+-- The website's per-session limit resets when the page is refreshed; this one can't be reset by any
+-- visitor. app/agent.py checks the same number first (MAX_RUNS_PER_DAY) so a refusal is friendly and
+-- costs nothing; this trigger is the backstop if that check is ever skipped. Only the table owner
+-- (postgres) can drop it; agent_writer can't. Keep 40 in step with MAX_RUNS_PER_DAY.
+--
+-- If your database already has the agent tables, run only this block in the Supabase SQL editor.
+-- ---------------------------------------------------------------------------
+create or replace function agent_runs_daily_limit() returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+    if (select count(*) from agent_runs where started_at > now() - interval '24 hours') >= 40 then
+        raise exception 'agent daily run limit reached (40 runs in 24 hours)'
+            using errcode = 'check_violation';
+    end if;
+    return new;
+end
+$$;
+
+drop trigger if exists agent_runs_daily_limit on agent_runs;
+create trigger agent_runs_daily_limit
+    before insert on agent_runs
+    for each row execute function agent_runs_daily_limit();

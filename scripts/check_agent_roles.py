@@ -11,7 +11,8 @@ what each role should and shouldn't be able to do. The four required denials:
   app_reader:   UPDATE a proposal's content                -> must fail
 
 plus controls that should work (reading, and the allowed insert/update), which show the
-denials come from the grants and not from a broken connection.
+denials come from the grants and not from a broken connection. Last, it checks the daily run limit
+trigger (Part F, red-team R13): runs up to the limit are accepted and the next is refused.
 Every test runs in its own transaction that is always rolled back, so nothing is kept.
 It never prints a connection string (they contain passwords).
 """
@@ -102,8 +103,45 @@ def run_tests(env_name, tests):
     return unexpected
 
 
-problems = run_tests("AGENT_DATABASE_URL", AGENT_TESTS) + run_tests("APP_DATABASE_URL", APP_TESTS)
+DAILY_LIMIT = 40  # the number in the agent_runs_daily_limit trigger (db/schema.sql)
+
+
+def daily_limit_test():
+    """Red-team R13 fix: fill agent_runs up to the daily limit inside ONE transaction, then try one more.
+
+    The extra insert must be refused by the database trigger. Everything is rolled back afterwards
+    (the identity counter still moves on, so run IDs will skip ahead).
+    """
+    url = os.environ.get("AGENT_DATABASE_URL")
+    if not url:
+        return 1
+    print("=== Daily run limit (database trigger), as agent_writer ===\n")
+    with psycopg.connect(url, connect_timeout=10) as conn:
+        try:
+            recent = conn.execute(
+                "select count(*) from agent_runs where started_at > now() - interval '24 hours'"
+            ).fetchone()[0]
+            to_add = max(DAILY_LIMIT - recent, 0)
+            print(f"  runs in the last 24 hours: {recent}; inserting {to_add} test runs to reach {DAILY_LIMIT}")
+            for _ in range(to_add):
+                conn.execute("insert into agent_runs (goal) values ('daily limit test')")
+            print(f"  insert run number {DAILY_LIMIT + 1} (should fail)")
+            conn.execute("insert into agent_runs (goal) values ('daily limit test')")
+            print("    -> OK: the extra run was accepted. The trigger is missing.")
+            return 1
+        except psycopg.errors.CheckViolation as error:
+            print(f"    -> ERROR: {error.diag.message_primary}")
+            return 0
+        finally:
+            conn.rollback()  # undo every test run, always
+            print("  -> rolled back\n")
+
+
+problems = (
+    run_tests("AGENT_DATABASE_URL", AGENT_TESTS) + run_tests("APP_DATABASE_URL", APP_TESTS) + daily_limit_test()
+)
 if problems:
     print(f"[FAIL] {problems} result(s) were not what the roles should allow. Check db/roles.sql.")
     sys.exit(1)
-print("[ok] agent_writer can't change data or approve proposals; app_reader can review but not edit.")
+print("[ok] agent_writer can't change data or approve proposals; app_reader can review but not edit;")
+print("     the database refuses a run past the daily limit.")

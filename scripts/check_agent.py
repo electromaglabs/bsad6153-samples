@@ -84,10 +84,14 @@ class FakeClock:
 
 # --- Fake database ------------------------------------------------------------------------------
 class FakeStore:
-    def __init__(self, existing=("111", "222", "333", "444", "555")):
+    def __init__(self, existing=("111", "222", "333", "444", "555"), runs_today=0):
         self.existing = set(existing)
+        self.runs_today = runs_today
         self.runs = {}
         self.proposals = []
+
+    def runs_in_last_day(self):
+        return self.runs_today
 
     def start_run(self, goal):
         run_id = len(self.runs) + 1
@@ -235,6 +239,13 @@ def crash(n):
 result, store, client = run(crash)
 check("status is failed", result.status == "failed", result.status)
 check("trace saved, including the tool step", "tool" in [s["type"] for s in store.runs[1]["steps"]])
+
+print("11. Daily limit: at 40 runs in 24 hours, no run row and no API call; at 39, the run goes ahead")
+result, store, client = run([final()], store=FakeStore(runs_today=agent.MAX_RUNS_PER_DAY))
+check("status daily_limit", result.status == "daily_limit", result.status)
+check("no API call, no run row", client.calls == 0 and store.runs == {})
+result, store, client = run([final("Nothing fits.")], store=FakeStore(runs_today=agent.MAX_RUNS_PER_DAY - 1))
+check("one under the limit still runs", result.status == "declined" and client.calls == 1, result.status)
 
 print()
 if failures:

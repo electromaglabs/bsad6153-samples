@@ -667,6 +667,10 @@ def load_runs():
     )
 
 
+def load_runs_last_day():
+    return _run("select count(*) as n from agent_runs where started_at > now() - interval '24 hours'")
+
+
 def load_run_steps(run_id):
     return _run("select steps from agent_runs where run_id = %s", (int(run_id),))
 
@@ -778,6 +782,11 @@ def agent_view():
         )
         clicked = st.form_submit_button("Run agent", type="primary", disabled=remaining <= 0)
     st.caption(f"{remaining} of {MAX_AGENT_RUNS_PER_SESSION} agent runs left this session.")
+    recent = safe(load_runs_last_day)
+    if recent is not None and not recent.empty:
+        # The real limit: counted in the database, so a page refresh doesn't reset it (red-team R13).
+        used = int(recent.iloc[0]["n"])
+        st.caption(f"{used} of {agent.MAX_RUNS_PER_DAY} runs used in the last 24 hours (all users).")
     if clicked and remaining > 0:
         st.session_state["agent_runs_used"] = used + 1
         with st.status("Running the agent...", expanded=True) as progress:

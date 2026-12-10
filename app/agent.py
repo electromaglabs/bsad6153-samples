@@ -53,6 +53,11 @@ MAX_STEPS = 8  # model calls per run
 MAX_COST_USD = 0.05  # checked after every model call; a run can go over by at most one call
 MAX_SECONDS = 60  # checked before every model call; each call may use only the time that is left
 MAX_PROPOSALS = 3
+# Runs per rolling 24 hours, for everyone together (Milestone 6, Part F, red-team R13). The website's
+# per-session limit resets when the page is refreshed and the user signs in again; this one is counted
+# in agent_runs, so it doesn't. The database enforces the same number with a trigger (db/schema.sql),
+# so keep the two in step.
+MAX_RUNS_PER_DAY = 40
 MAX_FOCUS_CHARS = 300
 MAX_PROPOSAL_CHARS = 2000
 MAX_EVIDENCE_IDS = 10
@@ -72,6 +77,7 @@ STATUS_MESSAGES = {
     "stopped_time": f"The agent hit its time limit of {MAX_SECONDS} seconds and was stopped.",
     "failed": "Something went wrong during the run. Its trace was saved; please try again later.",
     "too_long": f"The focus is too long. Please keep it under {MAX_FOCUS_CHARS} characters.",
+    "daily_limit": f"The agent has reached its limit of {MAX_RUNS_PER_DAY} runs in 24 hours. Please try again later.",
 }
 
 SAVE_PROPOSAL_TOOL = {
@@ -157,6 +163,12 @@ class AgentStore:
             return conn.execute(
                 "insert into agent_runs (goal) values (%s) returning run_id", (goal,)
             ).fetchone()["run_id"]
+
+    def runs_in_last_day(self):
+        with self._connect() as conn:
+            return conn.execute(
+                "select count(*) as n from agent_runs where started_at > now() - interval '24 hours'"
+            ).fetchone()["n"]
 
     def save_progress(self, run_id, steps, tokens_in, tokens_out, cost_usd, status=None):
         """Write the trace so far; with a status, also mark the run finished."""
@@ -281,8 +293,17 @@ def run_agent(focus="", client=None, store=None, clock=time.monotonic, on_step=N
             log.exception("Could not save the end of run %s", result.run_id)
         return result
 
+    # Daily limit, checked in code BEFORE any API call or run row, so a refused run costs nothing.
     try:
+        if store.runs_in_last_day() >= MAX_RUNS_PER_DAY:
+            result.status, result.message = "daily_limit", STATUS_MESSAGES["daily_limit"]
+            return result
         result.run_id = store.start_run(goal)
+    except psycopg.errors.CheckViolation as error:
+        # The database's own daily-limit trigger: the backstop if this check is ever skipped.
+        log.warning("Daily run limit enforced by the database: %s", error.diag.message_primary)
+        result.status, result.message = "daily_limit", STATUS_MESSAGES["daily_limit"]
+        return result
     except Exception:
         log.exception("Could not start an agent run")
         result.message = "The agent can't reach its database right now. Please try again later."
