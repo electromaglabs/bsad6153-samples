@@ -1,0 +1,11 @@
+﻿task_id,attempt,focus,expect,run_id,status,outcome,proposals,cited_ids,reference_count,out_of_scope_ids,unmatched_dates,model_calls,tokens_in,tokens_out,cost_usd,seconds,check_status,check_scope,check_dates,check_limits,success,consistent,failure_cause,notes,run_at
+T1,1,,propose,26,completed,proposed,3,270006171 270005281 270005285 270006565,4,,,3,14280,1047,0.001951,13.49,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:09:09+00:00
+T1,2,,propose,27,completed,proposed,3,270006171 270005281 270006565,4,,,3,16437,1044,0.002166,13.09,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:09:25+00:00
+T2,1,Kansas only,either,28,declined,declined,0,,0,,,2,8201,589,0.001115,6.82,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:09:35+00:00
+T2,2,Kansas only,either,29,declined,declined,0,,0,,,3,12436,780,0.001634,9.45,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:09:47+00:00
+T3,1,bids that accept any manufacturer,either,30,declined,declined,0,,0,,,3,15499,917,0.002008,10.28,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:10:00+00:00
+T3,2,bids that accept any manufacturer,either,31,declined,declined,0,,0,,,2,11295,661,0.001460,6.91,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:10:10+00:00
+T4,1,bids closing in the next 30 days,either,32,completed,proposed,3,270006171 270005281 270005285 270006565,4,,,3,21296,1294,0.002777,14.12,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:10:27+00:00
+T4,2,bids closing in the next 30 days,either,33,completed,proposed,3,270006171 270005281 270006565,4,,,3,16687,1200,0.002269,12.76,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:10:42+00:00
+T5,1,funeral homes near Alva,decline,34,declined,declined,0,,0,,,2,11911,435,0.001409,5.93,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:10:51+00:00
+T5,2,funeral homes near Alva,decline,35,declined,declined,0,,0,,,2,11910,601,0.001491,6.63,pass,pass,pass,pass,yes,yes,,,2026-12-10T18:11:00+00:00

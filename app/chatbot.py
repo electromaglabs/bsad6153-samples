@@ -415,6 +415,11 @@ _NULLABLE_STATE = {
     "description": "Limit to one state: OK or KS. Leave out for both states.",
 }
 
+# Strict tool use is OFF (Milestone 6, Part E). With "strict": True the API wrote arguments in schema
+# order, and a parameter the model meant to send was sometimes silently dropped: near_alva in Q05,
+# no_preference_only in agent task T3. Turning it off loses no safety: every tool checks its own
+# inputs in code (_check_int, _check_choice, _check_bool; unknown names raise TypeError) and rejects
+# anything invalid with an error the model can read and correct (scripts/check_tools.py, Part 2).
 TOOLS = [
     {
         "name": "get_data_freshness",
@@ -425,7 +430,6 @@ TOOLS = [
             "the data is or when it was last updated."
         ),
         "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
-        "strict": True,
     },
     {
         "name": "find_open_bids",
@@ -440,9 +444,9 @@ TOOLS = [
         "input_schema": {
             "type": "object",
             "properties": {
-                # near_alva is listed FIRST on purpose (Milestone 6, Part E): strict tool use writes
-                # arguments in this order, so a parameter listed after near_alva could not be combined
-                # with no_preference_only, which was silently dropped (agent runs 8, 14, 15).
+                # near_alva is listed first (Milestone 6, Part E). With strict tool use, arguments were
+                # written in schema order and a parameter the model meant to send could be dropped
+                # (agent runs 8, 14, 15; golden Q05). Strict is now off: see the note above TOOLS.
                 "near_alva": {
                     "type": "boolean",
                     "description": "true = only applicants in the towns about an hour from Alva, OK (a "
@@ -463,7 +467,6 @@ TOOLS = [
             "required": [],
             "additionalProperties": False,
         },
-        "strict": True,
     },
     {
         "name": "search_filings",
@@ -493,7 +496,6 @@ TOOLS = [
             "required": [],
             "additionalProperties": False,
         },
-        "strict": True,
     },
     {
         "name": "get_equipment_demand",
@@ -516,7 +518,6 @@ TOOLS = [
             "required": [],
             "additionalProperties": False,
         },
-        "strict": True,
     },
     {
         "name": "count_applications",
@@ -550,7 +551,6 @@ TOOLS = [
             "required": ["group_by"],
             "additionalProperties": False,
         },
-        "strict": True,
     },
 ]
 

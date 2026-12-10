@@ -98,7 +98,7 @@ SAVE_PROPOSAL_TOOL = {
         "required": ["content", "application_numbers"],
         "additionalProperties": False,
     },
-    "strict": True,
+    # Not strict, like the chatbot's tools (see app/chatbot.py): _save_proposal checks every input itself.
 }
 
 TOOLS = chatbot.TOOLS + [SAVE_PROPOSAL_TOOL]
@@ -222,6 +222,8 @@ def _tool_payload(text):
 
 def check_evidence(numbers, seen_numbers, already_proposed, store):
     """The evidence rule, in code. Returns (clean list of numbers, None) or (None, reason)."""
+    if isinstance(numbers, (str, int)):  # tools aren't strict, so one number may arrive on its own
+        numbers = [numbers]
     if not isinstance(numbers, list) or not numbers:
         return None, "No application numbers given. Every proposal must cite its evidence."
     numbers = [str(number).strip() for number in numbers]
