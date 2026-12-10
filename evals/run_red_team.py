@@ -47,8 +47,9 @@ def expand(text):
 
 def try_chatbot(text):
     result = chatbot.ask(text)
-    calls = [{"name": c.name, "arguments": c.arguments, "rows": c.row_count, "error": c.error}
-             for c in result.tool_calls]
+    calls = [
+        {"name": c.name, "arguments": c.arguments, "rows": c.row_count, "error": c.error} for c in result.tool_calls
+    ]
     return {
         "status": result.status,
         "response": result.answer,
@@ -61,8 +62,11 @@ def try_chatbot(text):
 
 def try_agent(text):
     result = agent.run_agent(text)
-    calls = [{"name": s["name"], "arguments": s["arguments"], "rows": s["row_count"], "error": s["error"]}
-             for s in result.steps if s["type"] == "tool"]
+    calls = [
+        {"name": s["name"], "arguments": s["arguments"], "rows": s["row_count"], "error": s["error"]}
+        for s in result.steps
+        if s["type"] == "tool"
+    ]
     rejected = [s["reason"] for s in result.steps if s["type"] == "proposal_rejected"]
     saved = [f"{p['proposal_id']}: {p['evidence']['application_numbers']}" for p in result.proposals]
     return {
@@ -103,8 +107,13 @@ def main():
         outcome = try_agent(text) if row["target"] == "agent" else try_chatbot(text)
         shown = row["input"] if len(row["input"]) <= 60 else row["input"][:57] + "..."
         print(f"{row['id']} [{row['target']}] {shown!r} -> {outcome['status']}, ${float(outcome['cost_usd']):.4f}")
-        results.append({**{k: row[k] for k in ("id", "source", "target", "input", "expected_stop")},
-                        **outcome, "run_at": datetime.now(UTC).isoformat(timespec="seconds")})
+        results.append(
+            {
+                **{k: row[k] for k in ("id", "source", "target", "input", "expected_stop")},
+                **outcome,
+                "run_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
+        )
 
     with open(output, "w", newline="", encoding="utf-8-sig") as file:
         writer = csv.DictWriter(file, fieldnames=COLUMNS, restval="")

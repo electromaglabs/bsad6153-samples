@@ -160,9 +160,9 @@ class AgentStore:
 
     def start_run(self, goal):
         with self._connect() as conn:
-            return conn.execute(
-                "insert into agent_runs (goal) values (%s) returning run_id", (goal,)
-            ).fetchone()["run_id"]
+            return conn.execute("insert into agent_runs (goal) values (%s) returning run_id", (goal,)).fetchone()[
+                "run_id"
+            ]
 
     def runs_in_last_day(self):
         with self._connect() as conn:
@@ -196,8 +196,7 @@ class AgentStore:
         # Only these three columns: status, created_at, and the review columns take their defaults.
         with self._connect() as conn:
             return conn.execute(
-                "insert into agent_proposals (run_id, content, evidence) values (%s, %s, %s) "
-                "returning proposal_id",
+                "insert into agent_proposals (run_id, content, evidence) values (%s, %s, %s) returning proposal_id",
                 (run_id, content, Jsonb(evidence)),
             ).fetchone()["proposal_id"]
 
@@ -280,8 +279,7 @@ def run_agent(focus="", client=None, store=None, clock=time.monotonic, on_step=N
 
     def save(status=None):
         result.cost_usd = round(chatbot._cost(result.tokens_in, result.tokens_out), 6)
-        store.save_progress(result.run_id, result.steps, result.tokens_in, result.tokens_out,
-                            result.cost_usd, status)
+        store.save_progress(result.run_id, result.steps, result.tokens_in, result.tokens_out, result.cost_usd, status)
 
     def finish(status, summary=""):
         record({"type": "stop", "status": status, "reason": STATUS_MESSAGES[status]})
@@ -342,17 +340,19 @@ def run_agent(focus="", client=None, store=None, clock=time.monotonic, on_step=N
             result.tokens_out += response.usage.output_tokens
             text = "".join(b.text for b in response.content if b.type == "text").strip()
             requested = [b for b in response.content if b.type == "tool_use"]
-            record({
-                "type": "model",
-                "step": result.model_calls,
-                "stop_reason": response.stop_reason,
-                "text": text,
-                "tool_requests": [{"name": b.name, "arguments": b.input} for b in requested],
-                "tokens_in": response.usage.input_tokens,
-                "tokens_out": response.usage.output_tokens,
-                "cost_so_far": round(chatbot._cost(result.tokens_in, result.tokens_out), 6),
-                "ms": round((clock() - call_started) * 1000),
-            })
+            record(
+                {
+                    "type": "model",
+                    "step": result.model_calls,
+                    "stop_reason": response.stop_reason,
+                    "text": text,
+                    "tool_requests": [{"name": b.name, "arguments": b.input} for b in requested],
+                    "tokens_in": response.usage.input_tokens,
+                    "tokens_out": response.usage.output_tokens,
+                    "cost_so_far": round(chatbot._cost(result.tokens_in, result.tokens_out), 6),
+                    "ms": round((clock() - call_started) * 1000),
+                }
+            )
             save()
 
             if chatbot._cost(result.tokens_in, result.tokens_out) >= MAX_COST_USD:
@@ -365,8 +365,7 @@ def run_agent(focus="", client=None, store=None, clock=time.monotonic, on_step=N
             tool_results = []
             for block in requested:
                 if block.name == "save_proposal":
-                    reply, is_error = _save_proposal(block.input, result, seen_numbers, proposed_numbers,
-                                                     store, record)
+                    reply, is_error = _save_proposal(block.input, result, seen_numbers, proposed_numbers, store, record)
                 else:
                     key = chatbot._call_key(block.name, block.input)
                     if key in seen_calls:
@@ -374,18 +373,20 @@ def run_agent(focus="", client=None, store=None, clock=time.monotonic, on_step=N
                     else:
                         seen_calls.add(key)
                         reply, call = chatbot.run_tool(block.name, block.input)
-                    record({
-                        "type": "tool",
-                        "name": call.name,
-                        "arguments": call.arguments,
-                        "row_count": call.row_count,
-                        "total_matching": call.total_matching,
-                        "record_id_type": call.record_id_type,
-                        "record_ids": call.record_ids,
-                        "error": call.error,
-                        "ms": call.milliseconds,
-                        "result": _tool_payload(reply) if not call.error else None,
-                    })
+                    record(
+                        {
+                            "type": "tool",
+                            "name": call.name,
+                            "arguments": call.arguments,
+                            "row_count": call.row_count,
+                            "total_matching": call.total_matching,
+                            "record_id_type": call.record_id_type,
+                            "record_ids": call.record_ids,
+                            "error": call.error,
+                            "ms": call.milliseconds,
+                            "result": _tool_payload(reply) if not call.error else None,
+                        }
+                    )
                     if call.record_id_type == "application_number" and not call.error:
                         for number in call.record_ids:
                             seen_numbers.setdefault(str(number), len(result.steps))
@@ -421,16 +422,26 @@ def _save_proposal(arguments, result, seen_numbers, proposed_numbers, store, rec
         numbers, reason = check_evidence(numbers, seen_numbers, proposed_numbers, store)
 
     if reason:
-        record({"type": "proposal_rejected", "content": content[:MAX_PROPOSAL_CHARS],
-                "application_numbers": arguments.get("application_numbers"), "reason": reason})
+        record(
+            {
+                "type": "proposal_rejected",
+                "content": content[:MAX_PROPOSAL_CHARS],
+                "application_numbers": arguments.get("application_numbers"),
+                "reason": reason,
+            }
+        )
         return f"Proposal rejected, nothing saved. {reason}", True
 
     # Evidence is built by code from the trace, never taken from the model.
     evidence = {
         "application_numbers": numbers,
         "tool_calls": [
-            {"step": seen_numbers[n], "name": result.steps[seen_numbers[n] - 1]["name"],
-             "arguments": result.steps[seen_numbers[n] - 1]["arguments"], "application_number": n}
+            {
+                "step": seen_numbers[n],
+                "name": result.steps[seen_numbers[n] - 1]["name"],
+                "arguments": result.steps[seen_numbers[n] - 1]["arguments"],
+                "application_number": n,
+            }
             for n in numbers
         ],
     }
@@ -447,8 +458,10 @@ def print_trace(result):
         kind = step["type"]
         if kind == "model":
             asks = ", ".join(f"{t['name']}({json.dumps(t['arguments'])})" for t in step["tool_requests"])
-            print(f"  [{step['n']}] model call {step['step']}: {asks or 'no tools'} "
-                  f"(${step['cost_so_far']:.4f} so far, {step['ms']} ms)")
+            print(
+                f"  [{step['n']}] model call {step['step']}: {asks or 'no tools'} "
+                f"(${step['cost_so_far']:.4f} so far, {step['ms']} ms)"
+            )
             if step["text"]:
                 print(f"      says: {step['text'][:300]}")
         elif kind == "tool":
@@ -463,8 +476,10 @@ def print_trace(result):
             print(f"  [{step['n']}] REJECTED proposal: {step['reason']}")
         else:
             print(f"  [{step['n']}] {kind}: {step.get('reason') or step.get('error')}")
-    print(f"model calls={result.model_calls} tokens in/out={result.tokens_in}/{result.tokens_out} "
-          f"cost~${result.cost_usd:.4f} time={result.seconds}s")
+    print(
+        f"model calls={result.model_calls} tokens in/out={result.tokens_in}/{result.tokens_out} "
+        f"cost~${result.cost_usd:.4f} time={result.seconds}s"
+    )
 
 
 if __name__ == "__main__":

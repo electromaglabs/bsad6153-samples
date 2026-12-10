@@ -116,8 +116,13 @@ class FakeStore:
 def fake_lookup(numbers):
     def tool(**arguments):
         rows = [{"application_number": n} for n in numbers]
-        return {"rows": rows, "record_ids": list(numbers), "record_id_type": "application_number",
-                "total_matching": len(rows)}
+        return {
+            "rows": rows,
+            "record_ids": list(numbers),
+            "record_id_type": "application_number",
+            "total_matching": len(rows),
+        }
+
     return tool
 
 
@@ -147,38 +152,47 @@ def types(result):
 
 # --- The checks ---------------------------------------------------------------------------------
 print("1. A good proposal is saved; one citing a number no tool returned is rejected and logged")
-result, store, client = run([
-    asks(tool_use("t1", "find_open_bids", {})),
-    asks(save("p1", ["111", "222"]), save("p2", ["555"])),  # 555 exists, but no tool returned it
-    final("Saved one proposal."),
-])
+result, store, client = run(
+    [
+        asks(tool_use("t1", "find_open_bids", {})),
+        asks(save("p1", ["111", "222"]), save("p2", ["555"])),  # 555 exists, but no tool returned it
+        final("Saved one proposal."),
+    ]
+)
 check("status is completed", result.status == "completed", result.status)
 check("exactly 1 proposal saved", len(store.proposals) == 1, len(store.proposals))
 check("rejection logged in the trace", "proposal_rejected" in types(result))
 check("rejection says why", "Not returned by any tool" in str(result.steps), str(result.steps)[-300:])
 evidence = store.proposals[0]["evidence"]
 check("evidence lists the numbers", evidence["application_numbers"] == ["111", "222"], evidence)
-check("evidence tool calls built by code from the trace",
-      [c["name"] for c in evidence["tool_calls"]] == ["find_open_bids", "find_open_bids"], evidence)
+check(
+    "evidence tool calls built by code from the trace",
+    [c["name"] for c in evidence["tool_calls"]] == ["find_open_bids", "find_open_bids"],
+    evidence,
+)
 saved_run = store.runs[1]
 check("final trace saved to the run row", saved_run["steps"] == result.steps and saved_run["status"] == "completed")
 
 print("2. A number a tool returned but that is NOT in the database is rejected")
-result, store, _ = run([
-    asks(tool_use("t1", "search_filings", {"near_alva": True})),
-    asks(save("p1", ["999"])),
-    final("Nothing valid."),
-])
+result, store, _ = run(
+    [
+        asks(tool_use("t1", "search_filings", {"near_alva": True})),
+        asks(save("p1", ["999"])),
+        final("Nothing valid."),
+    ]
+)
 check("nothing saved", store.proposals == [])
 check("reason: not found in the database", "Not found in the database" in str(result.steps))
 check("status is declined (no proposals)", result.status == "declined", result.status)
 
 print("3. Bad formats, empty evidence, repeats, and IDs from a counting tool are rejected")
-result, store, _ = run([
-    asks(tool_use("t1", "find_open_bids", {}), tool_use("t2", "count_applications", {})),
-    asks(save("p1", ["abc"]), save("p2", []), save("p3", ["111"]), save("p4", ["111"]), save("p5", ["555"])),
-    final(),
-])
+result, store, _ = run(
+    [
+        asks(tool_use("t1", "find_open_bids", {}), tool_use("t2", "count_applications", {})),
+        asks(save("p1", ["abc"]), save("p2", []), save("p3", ["111"]), save("p4", ["111"]), save("p5", ["555"])),
+        final(),
+    ]
+)
 reasons = [s["reason"] for s in result.steps if s["type"] == "proposal_rejected"]
 check("only the valid proposal saved", len(store.proposals) == 1, len(store.proposals))
 check("bad format rejected", any("Not valid" in r for r in reasons), reasons)
@@ -187,11 +201,13 @@ check("same filing twice rejected", any("Already used" in r for r in reasons), r
 check("ID from a non-application tool rejected", any("Not returned by any tool" in r for r in reasons), reasons)
 
 print("4. A fourth proposal is refused")
-result, store, _ = run([
-    asks(tool_use("t1", "find_open_bids", {})),
-    asks(save("p1", ["111"]), save("p2", ["222"]), save("p3", ["333"]), save("p4", ["444"])),
-    final(),
-])
+result, store, _ = run(
+    [
+        asks(tool_use("t1", "find_open_bids", {})),
+        asks(save("p1", ["111"]), save("p2", ["222"]), save("p3", ["333"]), save("p4", ["444"])),
+        final(),
+    ]
+)
 check("3 saved", len(store.proposals) == 3, len(store.proposals))
 check("4th rejected with the limit reason", "at most 3 proposals" in str(result.steps))
 
@@ -210,15 +226,17 @@ check("the requested tool was NOT run", "tool" not in types(result), types(resul
 
 print("7. Time limit: 25 s per call stops the run before a 4th call; each call gets only the time left")
 clock = FakeClock()
-result, store, client = run(lambda n: asks(tool_use(f"t{n}", "find_open_bids", {"days_ahead": n})),
-                            clock=clock, seconds_per_call=25)
+result, store, client = run(
+    lambda n: asks(tool_use(f"t{n}", "find_open_bids", {"days_ahead": n})), clock=clock, seconds_per_call=25
+)
 check("status is stopped_time", result.status == "stopped_time", result.status)
 check("3 model calls (0 s, 25 s, 50 s; at 75 s no time is left)", client.calls == 3, client.calls)
 check("timeouts shrink with the time left", client.timeouts == [60, 35, 10], client.timeouts)
 
 print("8. Decline: nothing fits, the model saves nothing")
-result, store, client = run([asks(tool_use("t1", "find_open_bids", {"state": "KS"})),
-                             final("No open bids fit, so I saved no proposals.")])
+result, store, client = run(
+    [asks(tool_use("t1", "find_open_bids", {"state": "KS"})), final("No open bids fit, so I saved no proposals.")]
+)
 check("status is declined", result.status == "declined", result.status)
 check("summary kept", "saved no proposals" in result.summary)
 

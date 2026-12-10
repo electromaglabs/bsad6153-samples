@@ -262,8 +262,12 @@ def find_open_bids(days_ahead=None, state=None, no_preference_only=False, near_a
         """,
         {"days": days_ahead, "state": state, "np": no_preference_only, "near": near_alva, "towns": NEAR_ALVA_TOWNS},
     )
-    filters = {"days_ahead": days_ahead, "state": state, "no_preference_only": no_preference_only,
-               "near_alva": near_alva}
+    filters = {
+        "days_ahead": days_ahead,
+        "state": state,
+        "no_preference_only": no_preference_only,
+        "near_alva": near_alva,
+    }
     result = _lookup_result(rows, filters)
     if near_alva:
         result["note"] = "'Near Alva' is a hand-made list of towns, not a measured drive time."

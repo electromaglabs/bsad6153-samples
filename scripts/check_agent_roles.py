@@ -32,25 +32,42 @@ NEW_RUN = "insert into agent_runs (goal) values ('permission test') returning ru
 AGENT_TESTS = [
     ("SELECT from a data table", "work", ["select count(*) from applications"]),
     ("DELETE from a data table", "fail", ["delete from applications"]),
-    ("INSERT a run and a proposal (run_id, content, evidence only)", "work",
-     [NEW_RUN,
-      "insert into agent_proposals (run_id, content, evidence) "
-      "values ({run_id}, 'permission test', '{{}}') returning status"]),
-    ("UPDATE a proposal's status to 'accepted'", "fail",
-     ["update agent_proposals set status = 'accepted', reviewed_at = now()"]),
-    ("INSERT a proposal with status = 'accepted'", "fail",
-     [NEW_RUN,
-      "insert into agent_proposals (run_id, content, evidence, status, reviewed_at) "
-      "values ({run_id}, 'permission test', '{{}}', 'accepted', now())"]),
+    (
+        "INSERT a run and a proposal (run_id, content, evidence only)",
+        "work",
+        [
+            NEW_RUN,
+            "insert into agent_proposals (run_id, content, evidence) "
+            "values ({run_id}, 'permission test', '{{}}') returning status",
+        ],
+    ),
+    (
+        "UPDATE a proposal's status to 'accepted'",
+        "fail",
+        ["update agent_proposals set status = 'accepted', reviewed_at = now()"],
+    ),
+    (
+        "INSERT a proposal with status = 'accepted'",
+        "fail",
+        [
+            NEW_RUN,
+            "insert into agent_proposals (run_id, content, evidence, status, reviewed_at) "
+            "values ({run_id}, 'permission test', '{{}}', 'accepted', now())",
+        ],
+    ),
 ]
 
 APP_TESTS = [
     ("SELECT proposals", "work", ["select count(*) from agent_proposals"]),
-    ("UPDATE the review columns (status, reviewed_at, reviewer_note)", "work",
-     ["update agent_proposals set status = 'rejected', reviewed_at = now(), "
-      "reviewer_note = 'permission test' where false"]),
-    ("UPDATE a proposal's content", "fail",
-     ["update agent_proposals set content = 'changed by the website'"]),
+    (
+        "UPDATE the review columns (status, reviewed_at, reviewer_note)",
+        "work",
+        [
+            "update agent_proposals set status = 'rejected', reviewed_at = now(), "
+            "reviewer_note = 'permission test' where false"
+        ],
+    ),
+    ("UPDATE a proposal's content", "fail", ["update agent_proposals set content = 'changed by the website'"]),
     ("DELETE a proposal", "fail", ["delete from agent_proposals"]),
 ]
 
@@ -137,9 +154,7 @@ def daily_limit_test():
             print("  -> rolled back\n")
 
 
-problems = (
-    run_tests("AGENT_DATABASE_URL", AGENT_TESTS) + run_tests("APP_DATABASE_URL", APP_TESTS) + daily_limit_test()
-)
+problems = run_tests("AGENT_DATABASE_URL", AGENT_TESTS) + run_tests("APP_DATABASE_URL", APP_TESTS) + daily_limit_test()
 if problems:
     print(f"[FAIL] {problems} result(s) were not what the roles should allow. Check db/roles.sql.")
     sys.exit(1)
