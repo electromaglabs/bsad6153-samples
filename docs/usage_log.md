@@ -8,7 +8,11 @@ which part found them (manual / views (SQL) / chatbot / agent); **Contact made?*
 
 | Date | What I was deciding | What I used on the site (views / chatbot / agent) | Time (min) | Did it help? Why or why not? | What I wished I knew | Confidence (1&ndash;5) | Leads found | Found by | Contact made? |
 |---|---|---|---|---|---|---|---|---|---|
-| 11-23 | Which schools or libraries near Alva OK should I contact this week? | status.py, queries.py, Q1 & Q5 (site not up yet) | 24:22 | It helps that I have sources and potential applications to sort through, there are 139 open applications, down to a manageable 24 when I query and filter to towns near me, of these 10 were relative to our business specialties and are worthy of reaching out ASAP  | I wished I had a way to rank potential bid success as a function of application data | 4 | 10 | views (SQL) | ? |
+| 11-23 | Which schools or libraries near Alva OK should I contact this week? | status.py, queries.py, Q1 & Q5 (site not up yet) | 24:22 | It helps that I have sources and potential applications to sort through, there are 139 open applications, down to a manageable 24 when I query and filter to towns near me, of these 10 were relative to our business specialties and are worthy of reaching out ASAP  | I wished I had a way to rank potential bid success as a function of application data | 4 | 10 | views (SQL) | Planned to compose bids and contact but have not had time |
+
+| 12-11 12:10PM CST | What schools or libraries should I contact for IT support or services | E-Rate opendata.usac.org (traditional method) | 27:18 | Yes, just slowly. Manually filtering by 19 specific entities takes time, and delivers to me 153 results that I can sort through. Many of the towns aren't actually the towns I am searching for, for instance, I thought I was adding Anthony KS, but I added an Anthony from another state without knowing. It is difficult to know the difference in their online portal. | To use this tool, I would need to convert school district names to billed entity numbers to search this database effectively | 3 | 3 RFP's manually searched, none worth reaching out in my opinion (too far, wrong services or equipment) it would take many hours to bring this into a manageble number, manually searching 100+ rfp documents | Manually searching opendata.usac.org | No, would not have time before this assignment is over. |
+
+| | | | | | | | | | |
 
 **Notes on anything that went wrong, or that I didn't trust:**
 
