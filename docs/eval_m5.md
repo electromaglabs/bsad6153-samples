@@ -27,12 +27,24 @@ question's `correct_behavior`, without using AI. Answerable questions were grade
 
 ## Checking the runner by hand
 
-*Fill in: the two rows you checked and what you found.*
+I checked two rows of `evals/results/m5.csv` by hand, both on Q04 ("In which months are Form 470s
+certified?").
 
-- **Row A (cost):** *Q__: input ____ × $0.10 / 1M + output ____ × $0.50 / 1M = $____, matching
-  `cost_usd` $____. The Anthropic Console usage page for 2026-12-08 showed ____.*
-- **Row B (reference result):** *Q__: I ran its `reference_sql` in the Supabase SQL editor and got ____,
-  matching `reference_result`; the chatbot's answer quoted ____.*
+- **Row A (cost):** Q04: input 5,794 × $0.10 / 1M + output 508 × $0.50 / 1M = $0.000833, matching
+  `cost_usd` $0.000833. The Anthropic Console doesn't break usage down by question, so I checked the
+  totals instead. The Console reports days in UTC (2026-12-07 shows no usage, although the run started
+  at 8:18 pm CST that evening). On 2026-12-08 it showed 660,523 Haiku 5.5 tokens and 62,681 Sonnet 5.5 tokens
+  (723,204 total). The full 17-question run logged 277,208 Haiku tokens ($0.0329) and the Q03/Q05/Q09
+  re-run logged 30,093, together about 47% of that day's Haiku tokens. The runner's totals fit within
+  the Console figure; the rest came from chatbot and agent development and testing the same day. The
+  Sonnet tokens are from testing just before the switch to Haiku (commit 7acd04f, 2026-12-07 19:38
+  CST, already 2026-12-08 in UTC); no code on this branch calls Sonnet.
+- **Row B (reference result):** Q04: I ran its `reference_sql` in the Supabase SQL editor on 2026-12-11
+  and got the same nine months as `reference_result` (2025-07 through 2026-03, 1,033 applications), with
+  every count matching: the historical data hasn't changed since the reference run. The chatbot's answer
+  quoted all nine counts correctly (for example 223 in 2025-12 and 287 in 2026-01) and added five later
+  months (2026-08 to 2026-12) from the FY2027 season. The reference query is limited to
+  `funding_year = 2026`, so those extra rows aren't an error.
 
 ## The three most instructive failures
 
