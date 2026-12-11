@@ -265,6 +265,31 @@ def file_name(url):
     return unquote(Path(urlparse(url).path).name) or "Document"
 
 
+def show_documents(application_number):
+    """The RFP documents table for one application. Shared by the lead list and the agent's proposal
+    cards. The links come from the database (USAC's published data), never from model text."""
+    docs = safe(load_documents, application_number)
+    if docs is None:
+        return
+    if docs.empty:
+        st.info("No RFP documents were posted with this application.")
+        return
+    docs.insert(0, "document", docs["url"].map(file_name))
+    docs["uploaded_at"] = docs["uploaded_at"].map(lambda t: "" if pd.isna(t) else local_time(t))
+    st.dataframe(
+        docs[["document", "for_services", "uploaded_at", "url"]],
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "document": st.column_config.TextColumn("Document", width="large"),
+            "for_services": "For services",
+            "uploaded_at": "Uploaded",
+            "url": st.column_config.LinkColumn("Link", display_text="Open at USAC ↗"),
+        },
+    )
+    st.caption("Documents open on USAC's website.")
+
+
 # ---------------------------------------------------------------------------
 # Page pieces
 # ---------------------------------------------------------------------------
@@ -463,25 +488,7 @@ def detail_view(application_number):
             )
 
     st.markdown("##### RFP documents")
-    docs = safe(load_documents, application_number)
-    if docs is not None:
-        if docs.empty:
-            st.info("No RFP documents were posted with this application.")
-        else:
-            docs.insert(0, "document", docs["url"].map(file_name))
-            docs["uploaded_at"] = docs["uploaded_at"].map(lambda t: "" if pd.isna(t) else local_time(t))
-            st.dataframe(
-                docs[["document", "for_services", "uploaded_at", "url"]],
-                hide_index=True,
-                width="stretch",
-                column_config={
-                    "document": st.column_config.TextColumn("Document", width="large"),
-                    "for_services": "For services",
-                    "uploaded_at": "Uploaded",
-                    "url": st.column_config.LinkColumn("Link", display_text="Open at USAC ↗"),
-                },
-            )
-            st.caption("Documents open on USAC's website.")
+    show_documents(application_number)
 
 
 # ---------------------------------------------------------------------------
@@ -751,6 +758,12 @@ def proposal_card(row):
                     f"- `{call['application_number']}` was returned by trace step {call['step']}: "
                     f"`{call['name']}({_arguments(call.get('arguments'))})`"
                 )
+        if numbers:
+            with st.expander("RFP documents for this proposal"):
+                for number in numbers:
+                    if len(numbers) > 1:
+                        st.markdown(f"**Application {number}**")
+                    show_documents(number)
         if row.status == "pending":
             note = st.text_input("Note (optional)", key=f"note_{row.proposal_id}", max_chars=MAX_NOTE_CHARS)
             accept, reject, _ = st.columns([1, 1, 4])
