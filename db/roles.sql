@@ -54,14 +54,76 @@ create policy app_reader_select on sync_runs for select to app_reader using (tru
 alter role app_reader set statement_timeout = '15s';
 
 -- ---------------------------------------------------------------------------
--- Week 6: the agent's own role (see the Week 6 page for the exact grants).
--- ---------------------------------------------------------------------------
--- create role agent_writer login;
--- grant usage on schema public to agent_writer;
--- grant select on <your data tables>, sync_runs, agent_runs, agent_proposals to agent_writer;
--- grant insert on agent_runs, agent_proposals to agent_writer;
--- grant update on agent_runs to agent_writer;
+-- Week 6 (Milestone 6): agent_writer, the agent's own role. See docs/agent_design.md.
+-- Set its password in the SQL editor (alter role agent_writer with password '...';) and put
+-- its connection string in .env as AGENT_DATABASE_URL. Never in this file.
 --
--- Week 6: the one write your website may do, which covers only the review columns.
--- grant select on agent_runs, agent_proposals to app_reader;
--- grant update (status, reviewed_at, reviewer_note) on agent_proposals to app_reader;
+-- What it can do: read the data, record its own runs, and create proposals.
+-- What it can't do: change your data, or approve a proposal. It has no UPDATE on
+-- agent_proposals at all, and it may INSERT only run_id, content, and evidence, so status
+-- always takes its default, 'pending'. The identity columns need no sequence grants.
+-- ---------------------------------------------------------------------------
+do $$
+begin
+    if not exists (select from pg_roles where rolname = 'agent_writer') then
+        create role agent_writer login;
+    end if;
+end
+$$;
+
+grant usage on schema public to agent_writer;
+
+-- Read: the data tables, the sync log (for freshness), and its own two tables.
+grant select on applicants, applications, service_requests, rfp_documents, sync_runs,
+                agent_runs, agent_proposals to agent_writer;
+
+-- Write its own run log. UPDATE is limited to the columns that change during a run,
+-- so it can't rewrite a run's goal or start time afterwards.
+grant insert (goal) on agent_runs to agent_writer;
+grant update (finished_at, status, steps, tokens_in, tokens_out, cost_usd) on agent_runs to agent_writer;
+
+-- Create proposals: these three columns only.
+grant insert (run_id, content, evidence) on agent_proposals to agent_writer;
+
+-- RLS policies for agent_writer (without them it would silently see zero rows).
+drop policy if exists agent_writer_select on applicants;
+create policy agent_writer_select on applicants for select to agent_writer using (true);
+drop policy if exists agent_writer_select on applications;
+create policy agent_writer_select on applications for select to agent_writer using (true);
+drop policy if exists agent_writer_select on service_requests;
+create policy agent_writer_select on service_requests for select to agent_writer using (true);
+drop policy if exists agent_writer_select on rfp_documents;
+create policy agent_writer_select on rfp_documents for select to agent_writer using (true);
+drop policy if exists agent_writer_select on sync_runs;
+create policy agent_writer_select on sync_runs for select to agent_writer using (true);
+
+drop policy if exists agent_writer_select on agent_runs;
+create policy agent_writer_select on agent_runs for select to agent_writer using (true);
+drop policy if exists agent_writer_insert on agent_runs;
+create policy agent_writer_insert on agent_runs for insert to agent_writer with check (true);
+drop policy if exists agent_writer_update on agent_runs;
+create policy agent_writer_update on agent_runs for update to agent_writer using (true) with check (true);
+
+drop policy if exists agent_writer_select on agent_proposals;
+create policy agent_writer_select on agent_proposals for select to agent_writer using (true);
+-- Belt and braces: even if a grant were widened by mistake, a new proposal must be pending.
+drop policy if exists agent_writer_insert on agent_proposals;
+create policy agent_writer_insert on agent_proposals for insert to agent_writer
+    with check (status = 'pending' and reviewed_at is null);
+
+alter role agent_writer set statement_timeout = '15s';
+
+-- ---------------------------------------------------------------------------
+-- Week 6: app_reader's review grants. The website's only write, and only the review columns.
+-- ---------------------------------------------------------------------------
+grant select on agent_runs, agent_proposals to app_reader;
+grant update (status, reviewed_at, reviewer_note) on agent_proposals to app_reader;
+
+drop policy if exists app_reader_select on agent_runs;
+create policy app_reader_select on agent_runs for select to app_reader using (true);
+drop policy if exists app_reader_select on agent_proposals;
+create policy app_reader_select on agent_proposals for select to app_reader using (true);
+-- A review must end in a decision: the website can't set a proposal back to pending.
+drop policy if exists app_reader_review on agent_proposals;
+create policy app_reader_review on agent_proposals for update to app_reader
+    using (true) with check (status in ('accepted', 'rejected'));

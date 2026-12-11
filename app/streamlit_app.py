@@ -8,17 +8,28 @@ What it answers (docs/app_spec.md):
   1. Which E-Rate Form 470 applications were filed near me (the Q5 town list)?
   2. For one application: its dates, the services it requests, its consultant, and its RFP documents.
 
+Milestone 5 adds a password sign-in (APP_PASSWORD) and, for signed-in users only, a chatbot.
+The chatbot's logic and limits live in app/chatbot.py; this file only draws it.
+
+Milestone 6 adds, also for signed-in users only, the prospect agent (app/agent.py): a Run agent
+button with live progress, a review list where a person accepts or rejects each proposal, and
+every run's trace. The agent writes its runs and proposals itself, as agent_writer.
+
 Rules this file follows (docs/app_spec.md, "never" list):
-  * It connects ONLY as the read-only role, through APP_DATABASE_URL, and opens every
-    transaction READ ONLY as a second guard. It never writes.
+  * It connects ONLY as the limited role, through APP_DATABASE_URL, and opens every
+    transaction READ ONLY as a second guard. Its one write is review_proposal(): accepting or
+    rejecting a pending proposal, which may change only status, reviewed_at, and reviewer_note.
   * Every value a visitor chooses goes into the SQL as a parameter, never pasted into the text.
   * It never selects contact columns (contact_*, technical_contact_*, applicants.phone,
     applicants.address_1) and shows only the consultant's NAME, never its phone or email.
   * Visitors never see a stack trace or a raw database error: details go to the server log only.
 """
 
+import hmac
+import json
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -29,6 +40,9 @@ import psycopg
 import streamlit as st
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
+
+import agent
+import chatbot
 
 # Locally, secrets come from .env. On Render they come from the service's environment settings.
 load_dotenv()
@@ -46,12 +60,8 @@ LOCAL_TZ = ZoneInfo("America/Chicago")  # Shown to visitors; NexTech is in Oklah
 
 ASSETS = Path(__file__).parent / "assets"
 
-# "Near me" = about an hour from Alva, OK. Same list as Q5 in db/queries.sql.
-NEAR_ME_TOWNS = [
-    "ALVA, OK", "WAYNOKA, OK", "CHEROKEE, OK", "BURLINGTON, OK", "ALINE, OK", "FAIRVIEW, OK",
-    "ENID, OK", "KREMLIN, OK", "LAHOMA, OK", "DRUMMOND, OK", "RINGWOOD, OK", "WOODWARD, OK",
-    "BUFFALO, OK", "SEILING, OK", "MEDICINE LODGE, KS", "KIOWA, KS", "COLDWATER, KS",
-]  # fmt: skip
+# "Near me" = about an hour from Alva, OK. One list, shared with the chatbot (app/chatbot.py).
+NEAR_ME_TOWNS = chatbot.NEAR_ALVA_TOWNS
 
 # Shared SQL pieces. These are fixed text written here, never built from visitor input.
 # consulting_firm_data is packed as {name|registration number|phone|email}: keep the name only.
@@ -474,6 +484,364 @@ def detail_view(application_number):
             st.caption("Documents open on USAC's website.")
 
 
+# ---------------------------------------------------------------------------
+# Sign-in and chatbot (Milestone 5)
+# ---------------------------------------------------------------------------
+def signed_in():
+    """Password sign-in in the sidebar. The password lives in APP_PASSWORD, never in code.
+
+    Signed-out visitors still see the public lead list; only the chatbot needs sign-in.
+    """
+    expected = os.environ.get("APP_PASSWORD", "")
+    with st.sidebar:
+        if not expected:
+            st.info("Sign-in isn't set up yet, so the chatbot and the agent are off.")
+            return False
+        if st.session_state.get("signed_in"):
+            st.success("Signed in")
+            if st.button("Sign out"):
+                st.session_state.clear()  # also clears the chat and its question count
+                st.rerun()
+            return True
+        st.markdown("**Sign in to use the chatbot and the agent**")
+        with st.form("sign_in"):
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Sign in")
+        if submitted:
+            # compare_digest takes the same time whether the first or last character is wrong,
+            # so the response time doesn't hint at how much of a guess was right.
+            if hmac.compare_digest(password.encode(), expected.encode()):
+                st.session_state["signed_in"] = True
+                st.rerun()
+            st.error("Wrong password.")
+    return False
+
+
+def trace_expander(result):
+    """Show everything behind one answer: tools, arguments, rows, IDs, tokens, cost, and time."""
+    with st.expander("How this answer was made (trace)"):
+        if not result.tool_calls:
+            st.write("No database tools were called.")
+        for number, call in enumerate(result.tool_calls, start=1):
+            st.markdown(f"**{number}. `{call.name}`** · {call.milliseconds} ms")
+            st.code(json.dumps(call.arguments, indent=2) if call.arguments else "(no arguments)", language="json")
+            if call.error:
+                st.error(call.error)
+                continue
+            rows = f"{call.row_count} rows returned"
+            if call.total_matching is not None:
+                rows += f" of {call.total_matching} matching"
+            st.write(rows)
+            if call.record_ids:
+                ids = ", ".join(str(record_id) for record_id in call.record_ids[:10])
+                more = f" … +{len(call.record_ids) - 10} more" if len(call.record_ids) > 10 else ""
+                st.caption(f"{call.record_id_type}: {ids}{more}")
+        st.divider()
+        # Every value is text: a table column must hold one type, or Streamlit logs an Arrow error.
+        totals = {
+            "Model": result.model,
+            "Steps (model calls)": str(result.steps),
+            "Input tokens": f"{result.input_tokens:,}",
+            "Output tokens": f"{result.output_tokens:,}",
+            "Estimated cost": f"${result.cost_usd:.4f}",
+            "Response time": f"{result.seconds:.1f} s",
+            "Status": result.status,
+        }
+        if result.freshness and not result.freshness.get("never_synced"):
+            totals["Data age"] = f"{result.freshness['hours_since_last_success']:.1f} h" + (
+                " (stale)" if result.freshness["is_stale"] else ""
+            )
+        st.table(pd.DataFrame(totals.items(), columns=["", "Value"]).set_index(""))
+
+
+def chat_view():
+    st.subheader("Ask the data")
+    st.caption(
+        "Answers come only from this site's database of E-Rate Form 470 filings. "
+        f"Limit: {chatbot.MAX_MESSAGES_PER_SESSION} questions per session, "
+        f"{chatbot.MAX_QUESTION_CHARS:,} characters per question."
+    )
+    turns = st.session_state.setdefault("chat_turns", [])  # list of (question, ChatResult)
+    for question, result in turns:
+        with st.chat_message("user"):
+            st.write(question)
+        with st.chat_message("assistant"):
+            if result.status == "ok":
+                st.markdown(result.answer)
+            else:
+                st.warning(result.answer)
+            if result.sent_to_model:
+                trace_expander(result)
+
+    used = sum(1 for _, result in turns if result.sent_to_model)
+    remaining = chatbot.MAX_MESSAGES_PER_SESSION - used
+    st.caption(f"{remaining} of {chatbot.MAX_MESSAGES_PER_SESSION} questions left this session.")
+    with st.container():  # inside a container, the chat box sits here instead of the page bottom
+        question = st.chat_input(
+            "Ask about E-Rate filings..." if remaining > 0 else "Question limit reached for this session",
+            disabled=remaining <= 0,
+            max_chars=chatbot.MAX_QUESTION_CHARS,
+        )
+    if question:
+        # Session memory: only earlier questions that got real answers, and only their final text.
+        # The model's own words only: the code-added warning and sources footer aren't resent.
+        history = [(q, r.model_text) for q, r in turns if r.status == "ok"]
+        with st.spinner("Looking that up..."):
+            result = chatbot.ask(question, history=history)
+        turns.append((question, result))
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Prospect agent (Milestone 6). The agent's logic and limits live in app/agent.py.
+# ---------------------------------------------------------------------------
+MAX_AGENT_RUNS_PER_SESSION = 5  # spending control, like the chatbot's question limit
+PROPOSALS_SHOWN = 30
+RUNS_SHOWN = 20
+MAX_NOTE_CHARS = 1000  # matches the CHECK constraint on agent_proposals.reviewer_note
+STATUS_BADGES = {"pending": "🟡 Pending", "accepted": "✅ Accepted", "rejected": "❌ Rejected"}
+
+_MARKDOWN_CHARACTERS = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~])")
+
+
+def plain(text):
+    """Model-written text, shown as plain text: markdown characters are escaped, so a proposal
+    can't add links, images, or formatting to the page."""
+    return _MARKDOWN_CHARACTERS.sub(r"\\\1", str(text or ""))
+
+
+def review_proposal(proposal_id, decision, note):
+    """The website's ONE write: accept or reject a pending proposal. Returns True if a row changed.
+
+    It runs as app_reader, which may update only status, reviewed_at, and reviewer_note
+    (db/roles.sql). "and status = 'pending'" means each proposal is decided once, even after a
+    double click or from two open tabs.
+    """
+    if decision not in ("accepted", "rejected"):
+        raise ValueError(f"unknown decision {decision!r}")
+    url = os.environ.get("APP_DATABASE_URL")
+    if not url:
+        raise FriendlyError("The site isn't connected to its database yet. Please check back soon.")
+    note = (note or "").strip()[:MAX_NOTE_CHARS] or None
+    try:
+        # Not read only (this is the one write); the connection commits when the block ends.
+        with psycopg.connect(url, connect_timeout=10, prepare_threshold=None) as conn:
+            cur = conn.execute(
+                "update agent_proposals set status = %s, reviewed_at = now(), reviewer_note = %s "
+                "where proposal_id = %s and status = 'pending'",
+                (decision, note, int(proposal_id)),
+            )
+            return cur.rowcount == 1
+    except psycopg.OperationalError:
+        log.exception("Database connection failed")
+        raise FriendlyError("We couldn't reach the database just now. Please try again.") from None
+    except psycopg.Error:
+        log.exception("Review update failed")
+        raise FriendlyError("The review couldn't be saved. Please try again later.") from None
+
+
+# Not cached: a review or a new run must show up right away.
+def load_proposals():
+    return _run(
+        """
+        select proposal_id, run_id, created_at, content, evidence, status, reviewed_at, reviewer_note
+        from agent_proposals
+        order by (status = 'pending') desc, created_at desc
+        limit %s
+        """,
+        (PROPOSALS_SHOWN,),
+    )
+
+
+def load_runs():
+    return _run(
+        """
+        select r.run_id, r.started_at, r.status, r.goal, r.cost_usd,
+               (select count(*) from jsonb_array_elements(r.steps) s where s ->> 'type' = 'model') as model_calls,
+               (select count(*) from agent_proposals p where p.run_id = r.run_id) as proposals
+        from agent_runs r
+        order by r.started_at desc
+        limit %s
+        """,
+        (RUNS_SHOWN,),
+    )
+
+
+def load_runs_last_day():
+    return _run("select count(*) as n from agent_runs where started_at > now() - interval '24 hours'")
+
+
+def load_run_steps(run_id):
+    return _run("select steps from agent_runs where run_id = %s", (int(run_id),))
+
+
+def focus_of(goal):
+    """The user's focus from a run's goal ("" for the standard review)."""
+    marker = "User's focus:"
+    return goal.split(marker, 1)[1].strip() if marker in (goal or "") else ""
+
+
+def _arguments(arguments):
+    return ", ".join(f"{key}={json.dumps(value)}" for key, value in sorted((arguments or {}).items()))
+
+
+def step_line(step):
+    """One trace entry as one line of markdown (used live during a run and in saved traces)."""
+    kind = step.get("type")
+    if kind == "model":
+        asked = ", ".join(f"`{t['name']}`" for t in step.get("tool_requests", []))
+        cost = f"${step.get('cost_so_far', 0):.4f} so far"
+        if asked:
+            return f"**Step {step['step']}:** the model asked for {asked} · {cost}"
+        return f"**Step {step['step']}:** the model finished · {cost}"
+    if kind == "tool":
+        call = f"`{step['name']}({_arguments(step.get('arguments'))})`"
+        if step.get("error"):
+            return f"↳ {call} → error: {plain(step['error'])}"
+        return f"↳ {call} → {step.get('row_count', 0)} rows"
+    if kind == "proposal_saved":
+        numbers = ", ".join(step["evidence"]["application_numbers"])
+        return f"✅ Saved proposal {step['proposal_id']} (applications {numbers})"
+    if kind == "proposal_rejected":
+        return f"⛔ Proposal rejected by the evidence check: {plain(step.get('reason'))}"
+    if kind == "stop":
+        return f"■ {plain(step.get('reason'))}"
+    return f"⚠️ {plain(step.get('error') or kind)}"
+
+
+def agent_trace(steps, title):
+    """Every step of one run: what the model asked for and said, what each tool returned."""
+    with st.expander(title):
+        for step in steps or []:
+            st.markdown(step_line(step))
+            if step.get("type") == "model" and step.get("text"):
+                st.caption(plain(step["text"]))
+            if step.get("type") == "tool" and step.get("result") is not None:
+                st.json(step["result"], expanded=False)
+        st.caption("The full trace as saved in agent_runs.steps:")
+        st.json(steps or [], expanded=False)
+
+
+def decide(proposal_id, decision, note):
+    try:
+        changed = review_proposal(proposal_id, decision, note)
+    except FriendlyError as err:
+        st.session_state["agent_flash"] = ("warning", str(err))
+    else:
+        if changed:
+            st.session_state["agent_flash"] = ("success", f"Proposal {proposal_id} {decision}.")
+        else:
+            st.session_state["agent_flash"] = ("info", f"Proposal {proposal_id} was already reviewed.")
+    st.rerun()
+
+
+def proposal_card(row):
+    with st.container(border=True):
+        st.markdown(
+            f"**Proposal {row.proposal_id}** · {STATUS_BADGES.get(row.status, row.status)} · "
+            f"run {row.run_id} · {local_time(row.created_at)}"
+        )
+        st.markdown(plain(row.content))
+        evidence = row.evidence if isinstance(row.evidence, dict) else {}
+        numbers = evidence.get("application_numbers", [])
+        st.caption("Evidence: application " + ", ".join(numbers) if numbers else "Evidence: none recorded")
+        with st.expander("Evidence details: the tool calls behind this proposal"):
+            for call in evidence.get("tool_calls", []):
+                st.markdown(
+                    f"- `{call['application_number']}` was returned by trace step {call['step']}: "
+                    f"`{call['name']}({_arguments(call.get('arguments'))})`"
+                )
+        if row.status == "pending":
+            note = st.text_input("Note (optional)", key=f"note_{row.proposal_id}", max_chars=MAX_NOTE_CHARS)
+            accept, reject, _ = st.columns([1, 1, 4])
+            if accept.button("Accept", key=f"accept_{row.proposal_id}", type="primary"):
+                decide(row.proposal_id, "accepted", note)
+            if reject.button("Reject", key=f"reject_{row.proposal_id}"):
+                decide(row.proposal_id, "rejected", note)
+        else:
+            reviewed = local_time(row.reviewed_at) if pd.notna(row.reviewed_at) else "unknown time"
+            note = f" · Note: {plain(row.reviewer_note)}" if row.reviewer_note else ""
+            st.caption(f"{row.status.title()} {reviewed}{note}")
+
+
+def agent_view():
+    st.subheader("Prospect agent")
+    st.caption(
+        f"{agent.TASK} It only proposes: you accept or reject each proposal below, and it never contacts "
+        f"anyone. Limits per run: {agent.MAX_STEPS} steps, ${agent.MAX_COST_USD:.2f}, {agent.MAX_SECONDS} seconds."
+    )
+
+    # 1. Run
+    used = st.session_state.setdefault("agent_runs_used", 0)
+    remaining = MAX_AGENT_RUNS_PER_SESSION - used
+    with st.form("agent_run"):
+        focus = st.text_input(
+            "Optional focus",
+            max_chars=agent.MAX_FOCUS_CHARS,
+            placeholder="For example: Kansas only, or bids that accept any manufacturer",
+        )
+        clicked = st.form_submit_button("Run agent", type="primary", disabled=remaining <= 0)
+    st.caption(f"{remaining} of {MAX_AGENT_RUNS_PER_SESSION} agent runs left this session.")
+    recent = safe(load_runs_last_day)
+    if recent is not None and not recent.empty:
+        # The real limit: counted in the database, so a page refresh doesn't reset it (red-team R13).
+        used = int(recent.iloc[0]["n"])
+        st.caption(f"{used} of {agent.MAX_RUNS_PER_DAY} runs used in the last 24 hours (all users).")
+    if clicked and remaining > 0:
+        st.session_state["agent_runs_used"] = used + 1
+        with st.status("Running the agent...", expanded=True) as progress:
+            result = agent.run_agent(focus, on_step=lambda step: st.markdown(step_line(step)))
+            done = result.status in ("completed", "declined")
+            label = result.message
+            if result.run_id is not None:
+                label += f" (run {result.run_id} · ${result.cost_usd:.4f} · {result.seconds:.0f} s)"
+            progress.update(label=label, state="complete" if done else "error", expanded=False)
+        st.session_state["agent_last"] = result
+    last = st.session_state.get("agent_last")
+    if last is not None and last.run_id is not None:
+        if last.summary:
+            st.markdown(f"**Agent's summary (run {last.run_id}):** {plain(last.summary)}")
+        agent_trace(last.steps, f"Trace of run {last.run_id}")
+    elif last is not None:
+        st.warning(last.message)
+
+    # 2. Review
+    st.markdown("#### Review proposals")
+    flash = st.session_state.pop("agent_flash", None)
+    if flash:
+        getattr(st, flash[0])(flash[1])
+    proposals = safe(load_proposals)
+    if proposals is not None:
+        if proposals.empty:
+            st.info("No proposals yet. Run the agent above.")
+        for row in proposals.itertuples():
+            proposal_card(row)
+
+    # 3. Recent runs
+    st.markdown("#### Recent runs")
+    runs = safe(load_runs)
+    if runs is None or runs.empty:
+        st.caption("No runs yet.")
+        return
+    # Every value is text: a table column must hold one type, or Streamlit logs an Arrow error.
+    table = pd.DataFrame(
+        {
+            "Run": runs["run_id"].astype(str),
+            "Started": runs["started_at"].map(local_time),
+            "Focus": runs["goal"].map(focus_of).replace("", "(standard review)"),
+            "Status": runs["status"],
+            "Model calls": runs["model_calls"].astype(str),
+            "Proposals": runs["proposals"].astype(str),
+            "Cost": runs["cost_usd"].map(lambda cost: f"${float(cost):.4f}"),
+        }
+    )
+    st.dataframe(table, hide_index=True)
+    chosen = st.selectbox("Open a run's trace", runs["run_id"].tolist(), format_func=lambda run: f"Run {run}")
+    steps = safe(load_run_steps, chosen)
+    if steps is not None and not steps.empty:
+        agent_trace(steps.iloc[0]["steps"], f"Trace of run {chosen}")
+
+
 def about():
     with st.expander("About this site"):
         st.markdown(
@@ -507,6 +875,13 @@ def footer():
 # ---------------------------------------------------------------------------
 header()
 freshness_banner()
+if signed_in():
+    chat_tab, agent_tab = st.tabs(["Ask the data", "Prospect agent"])
+    with chat_tab:
+        chat_view()
+    with agent_tab:
+        agent_view()
+    st.divider()
 selected_application = near_me_view()
 st.divider()
 detail_view(selected_application)
