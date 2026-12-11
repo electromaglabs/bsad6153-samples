@@ -175,3 +175,63 @@ appear, so a visitor can't spend money or touch proposals.
 | "Ask the data" tab visible | No | Ask the data tab and prospect agent tab are both invisible unless you are signed in with the password. |
 | "Prospect agent" tab visible | No | Ask the data tab and prospect agent tab are both invisible unless you are signed in with the password. |
 | Wrong password in the sidebar | "Wrong password." | On an incorrect passowrd attempt, a message is delivered to the user that the password is wrong.|
+
+## 7.2 What my usage log shows
+
+**The short version:** I logged **one** real decision since Milestone 4 (11-23). Any before/after
+comparison below is one data point against a mostly reconstructed baseline. It points in a direction,
+but it isn't proof. I ran the chatbot and agent many times, but always for evaluation and red-teaming,
+never for a real decision. So those runs aren't counted here.
+
+### Uses, time, and confidence
+
+| | Before ([baseline_log.md](baseline_log.md), weeks 1–2) | After ([usage_log.md](usage_log.md), since Milestone 4) |
+|---|---|---|
+| Real uses logged | 5 (3 of them reconstructed from memory) | **1** (11-23) |
+| Median time per decision | 26 min across all 5; **17.5 min** for the 2 timed live (10-18, 10-28) | **24.4 min** (24:22, timed) |
+| E-Rate search specifically | "Several hours throughout the week" (10-10, reconstructed estimate) | 24.4 min for the week's E-Rate shortlist |
+| Median confidence (1–5) | **3** (E-Rate entry: 2) | **4** |
+
+**Reading this honestly:**
+- Against my **timed** baseline, the system made me **slower** (24.4 vs. 17.5 min). But those
+  baseline searches were general local-business browsing, a different and shallower task.
+- Against the **E-Rate** baseline it looks like a big gain (hours → 24 min), but that "hours" was
+  never timed. This is exactly the gap the METR study warns about: I *feel* much faster, and I haven't
+  measured the old way.
+- What clearly changed is the output: 139 open applications → 24 near Alva → **10 worth contacting
+  ASAP**. I couldn't produce that shortlist from the old sources at all.
+- My success measure was bids, quotes, or meaningful contacts. I have **recorded none yet**: the 10
+  leads were identified, but no contact is logged.
+
+### Which parts I actually used
+
+| Part | Real uses | Notes |
+|---|---|---|
+| Data views | 1 | Through `scripts/status.py` and `db/queries.sql` (Q1, Q5). The website wasn't deployed yet, so not even the site's views |
+| Chatbot | 0 | Used only in Milestone 5 evaluation and red-teaming |
+| Agent | 0 | Used only in Milestone 6 evaluation and red-teaming |
+
+So far, **all the real value came from the plain data: the SQL filters and the freshness check**. The
+AI parts are built and evaluated, but I haven't used them for a real decision.
+
+### When I didn't trust it
+
+- **11-23, freshness:** before using the list, I ran `status.py`, because the last run had inserted 0
+  rows and one run in the past week had failed. I trusted the list only after I saw that the newest
+  USAC change was three days old and 15 of 16 runs had succeeded.
+- **11-23, ranking:** I didn't have a way to rank the 10 leads by how winnable they were, so I fell back on my own
+  judgment of our specialties. The system can't say which bids are worth the effort.
+
+### When the system was wrong, and whether I caught it
+
+None in real use. Everything below was found in **testing**, not while making a real decision:
+
+| What went wrong | Caught? | How |
+|---|---|---|
+| Agent run 4 proposed out-of-area leads ("Kansas only") | Yes | Trace review → `near_alva` parameter and area rule ([agent_traces.md](agent_traces.md)) |
+| Strict tool use silently dropped arguments | Yes | Evaluation (most common failure) → strict turned off ([eval_report.md](eval_report.md)) |
+| Chatbot gave IT-planning advice beyond the data (U1) | Yes | My own red-team input; still open |
+| Attica, KS (open cabling bid) isn't on the near-Alva town list | Yes, by chance | Spotted while reading trace rows ([agent_traces.md](agent_traces.md)); the list is hand-made, so other towns may be missing too: **an error I would not have noticed in normal use** |
+
+That last row worries me most. A relevant lead that gets silently filtered out produces no error that
+anyone sees.
