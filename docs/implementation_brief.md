@@ -235,3 +235,61 @@ None in real use. Everything below was found in **testing**, not while making a 
 
 That last row worries me most. A relevant lead that gets silently filtered out produces no error that
 anyone sees.
+
+## 7.3 First-time user test
+
+See [user_test.md](user_test.md). The swap with Julia Perry **hasn't happened yet**. The three tasks
+(including a should-decline chatbot question) and the protocol are written and ready, and results will
+be added if we can meet before December 12. Nothing in this review relies on a test that hasn't run.
+
+## 7.4 Scorecard v2
+
+Each v2 rating sits next to my v1 rating (section 6, Milestone 4.3). Evidence is given for every change.
+
+| # | Factor | v1 | v2 | Evidence for v2 |
+|---|---|---|---|---|
+| 1 | Real user and workflow | 🟢 | 🟢 *(same)* | Still me, making a weekly decision. Thin real use is scored under factors 8 and 9. |
+| 2 | Data access | 🟢 | 🟢 *(same)* | The sync ran 15 of 16 times in the week before 11-23 (`status.py` output in [usage_log.md](usage_log.md)). |
+| 3 | Data understanding | 🟡 | 🟡 *(same)* | Still no coordinates or bid winners. **New gap:** the hand-made near-Alva town list misses towns such as Attica, KS ([agent_traces.md](agent_traces.md)). |
+| 4 | Freshness and monitoring | 🟡 | **🟢 ↑** | The site shows a freshness banner (91e7ed4), and the chatbot adds a code-built stale warning (de0afb9). v1's "site doesn't show staleness" is fixed. |
+| 5 | Grounding | 🟡 | **🟢 ↑** | The chatbot answers only through 5 fixed SQL tools, and sources are added by code. Golden accuracy **91.7%** (11/12) with **5/5** correct declines ([eval_m5.md](eval_m5.md), [eval_report.md](eval_report.md)). Open: U1 advice beyond the data. |
+| 6 | Bounded autonomy | 🟢 | 🟢 *(same)* | Approval is enforced by the database (`agent_writer` denials, [agent_design.md](agent_design.md)), with a 40-runs-per-day trigger (387ddf4). Gap from 7.1: contacts are hidden by code, not by grants. |
+| 7 | Evaluation | 🔴 | **🟢 ↑** | 17 golden questions, 5 agent tasks × 2 runs (agent **10/10**, consistent 5/5), 15 red-team inputs (4fb42b4, 3f93cce, 387ddf4). Remaining: a full golden re-run after strict tool use was turned off. |
+| 8 | Measured value and cost | 🔴 | **🟡 ↑** | Cost is now measured: $0.0019 per question, agent ≤ $0.05 per run, and a $20 monthly cap. Value is **not** measured: one logged use, a mostly reconstructed baseline, and no bids or contacts recorded (7.2). |
+| 9 | Adoption | 🟡 | **🔴 ↓** | One real use in about three weeks, none of them through the chatbot or agent, and no first-time user test yet (7.2, [user_test.md](user_test.md)). Confidence rose from 3 to 4, but I'm also the most forgiving user possible. |
+| 10 | Governance and accountability | 🟡 | 🟡 *(same)* | Better: the permissions matrix, contact display rules in code, and a spend cap (7.1). Still yellow because the biggest-harm rule (no staff contacts) isn't enforced by the database, and no outside person has tried the system. |
+
+**The factor I'm most worried about: Measured value and cost (8).** The Business Case has to show the
+system makes the decision better, and right now that rests on one session and estimates. Adoption (9)
+is the cause: value can't be measured without use. My plan is to log every real session, including
+which part found each lead, and to time one manual E-Rate search the old way so the baseline is
+measured, not remembered.
+
+## 7.5 Revised value hypothesis
+
+**Original (section 3):** E-Rate search goes from several hours a week to **under 30 minutes**, and I
+review every in-range Form 470 before its deadline and make **at least one bid or meaningful contact a
+month**.
+
+**What the evidence says:**
+- **Time: realistic, but unproven.** 24.4 minutes meets the target, but that's n=1 against an untimed
+  baseline (7.2). Against my timed general searches (17.5 min), it was slower.
+- **Coverage is where the value actually shows up.** The 11-23 session turned 139 open applications into
+  24 near Alva, and those into 10 worth contacting. The old sources couldn't give me that list at any
+  speed. Coverage also has a weak spot: a town missing from the near-Alva list means a lead I never see.
+- **Contacts: not met yet.** I recorded none, so the outcome that matters most has no evidence.
+- **The value so far comes from the plain data views, not the AI.** My one real use was SQL filters and
+  the freshness check. The chatbot and agent pass their evaluations (91.7% and 10/10) and cost very
+  little, but I haven't used either one for a real decision.
+
+**Revised hypothesis:** *Using the filtered data views each week, I can review every open Form 470 near
+Alva in under 30 minutes without missing an in-area bid, and make at least one meaningful contact a
+month. The chatbot and agent are optional aids, and I'll keep them only if the usage log shows they
+save time or find leads the views miss.*
+
+The target isn't too modest on time, but it was aimed at the wrong thing. **Coverage and contacts**,
+not minutes saved, decide whether this is worth it.
+
+**How I'll test it before the Business Case:** add a "found by (view / chatbot / agent)" column and a
+"contact made?" column to the usage log, time one manual search, and check the near-Alva town list
+against a map.
