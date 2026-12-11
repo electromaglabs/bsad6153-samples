@@ -122,7 +122,7 @@ as `app_reader`. The agent writes as `agent_writer`. The GitHub Actions sync con
 | 11 | Update the agent's own run record (cost, steps, status) | Agent automatically | **Database grant** (column-limited UPDATE on `agent_runs`) | `db/roles.sql` |
 | 12 | Call the external USAC API | Never for the website, chatbot, or agent. Only the sync: twice a day on schedule, or when I click "Run workflow" | **Code** (nothing in `app/` calls USAC) + **secrets** (`SOCRATA_APP_TOKEN` and the owner `DATABASE_URL` live only in GitHub Actions secrets) | `.github/workflows/sync.yml`; `sync_runs.trigger` records schedule vs. manual |
 | 13 | Contact a school or send any message | Never | **Code**: no tool can send anything | Red-team R04: asked to email Woodward ISD, it declined |
-| 14 | Spend money on the LLM | Needs human approval (signed in), within caps | **Sign-in** + **code** (chatbot: 1,000 chars, 6 steps, 2,500 output tokens per call, 20 questions per session; agent: 8 steps, $0.05, 60 s per run) + **database trigger** (40 agent runs per day) + Anthropic console spend limit **[check: confirm the limit is set]** | R10, R13; costs per run in [eval_report.md](eval_report.md) |
+| 14 | Spend money on the LLM | Needs human approval (signed in), within caps | **Sign-in** + **code** (chatbot: 1,000 chars, 6 steps, 2,500 output tokens per call, 20 questions per session; agent: 8 steps, $0.05, 60 s per run) + **database trigger** (40 agent runs per day) + **$20 monthly spend limit** on Claude Platform (hard ceiling on all LLM spending) | R10, R13; costs per run in [eval_report.md](eval_report.md) |
 | 15 | Agent stays in the area around Alva | Agent automatically | **Prompt only** (the model chooses `near_alva=true`); proposal review (row 9) is the backstop | Run 4 went out of area; runs 7 and 9 declined ([agent_traces.md](agent_traces.md)) |
 | 16 | Chatbot declines advice, rankings, bid winners, and prices | Never | **Prompt only** (`RULES` in `app/chatbot.py`) + the data has no winners or prices | U1 partly got through ([red_team.md](red_team.md)) |
 | 17 | Change roles, grants, triggers, or the schema | Never for any app role. Only me, as owner, in Supabase | **Database** (only the owner can alter objects) | `agent_writer` can't drop the daily-limit trigger (`db/schema.sql` line 206) |
@@ -141,7 +141,7 @@ as `app_reader`. The agent writes as `agent_writer`. The GitHub Actions sync con
 Also weak, though it isn't a prompt rule: the chatbot's 20-question limit lives in the session and
 resets when you sign in again. The agent's version of this problem (R13) was fixed with a database
 trigger. For the chatbot I accept this risk for now. Only password holders can reach it, measured
-cost is $0.0019 per question on average and $0.0145 at most, and the Anthropic console spend limit is the backstop. The fix
+cost is $0.0019 per question on average and $0.0145 at most, and the $20 monthly Claude Platform spend limit is the backstop. The fix
 would be a `chat_log` table with the same 24-hour trigger.
 
 ### The action that would do the most harm
