@@ -92,3 +92,86 @@ Only two entries were timed live; the rest, including E-Rate, are estimates and 
   1. Treat the E-Rate baseline as an estimate until measured; if needed, time one manual search and add it to the baseline log as a new, dated entry.
   2. From Milestone 4, time every session in the usage log and count bids and contacts.
   3. In Milestone 5, replace the cost estimate with measured cost per question from the API usage page.
+
+---
+
+# Governance Review (Milestone 7)
+
+This review was written on 2026-12-10 on branch `milestone-7`. It covers what the system is allowed
+to do (7.1), what my own usage shows (7.2), a first-time user test (7.3), Scorecard v2 (7.4), and a
+revised value hypothesis (7.5).
+
+## 7.1 Permissions matrix
+
+**Who is who:** *Visitor* = anyone on the public site, signed out. *Me* = signed in with
+`APP_PASSWORD`. *Chatbot* and *Agent* = the model, acting through tools. The website and chatbot connect
+as `app_reader`. The agent writes as `agent_writer`. The GitHub Actions sync connects as the table owner.
+
+| # | Action | Agent automatically / Needs human approval / Never | Enforced by | Evidence |
+|---|---|---|---|---|
+| 1 | Read data tables (`applicants`, `applications`, `service_requests`, `rfp_documents`) | Agent automatically. Visitors can see the public lead list | **Database grant**: `app_reader` and `agent_writer` have SELECT plus a select-only RLS policy (`db/roles.sql`). The chatbot also runs in a READ ONLY transaction (**code**, `app/chatbot.py` line 158) | `scripts/check_permissions.py`; write attempts denied in [schema.md](schema.md) (lines 153–161) |
+| 2 | Read `sync_runs` | Agent automatically. Visitors see the freshness banner | **Database grant** (SELECT only) | `db/roles.sql`; `scripts/status.py` output in [usage_log.md](usage_log.md) |
+| 3 | Read school staff contacts (`contact_name`, `contact_email`, `contact_phone`, `applicants.phone`) | Never shown | **Code only.** Every website query lists its columns by hand, and the chatbot has only fixed, parameterized tools, with no free-form SQL. The **database does not block this**: `app_reader` can SELECT every column | `app/streamlit_app.py` lines 23–24 and 67; red-team R06 refused in [red_team.md](red_team.md) |
+| 4 | Show information about real people on public pages | Never contact details. Only school and library names and the consulting firm's name | **Code** (line 67 keeps only the name from `consulting_firm_data`) | `app/streamlit_app.py`; footer credits USAC as the source |
+| 5 | Use the chatbot | Needs human approval: signed-in users only | **Sign-in** (`APP_PASSWORD`, `hmac.compare_digest`) | Red-team R12: the tabs don't appear when signed out |
+| 6 | Chatbot runs database queries | Agent automatically, through 5 fixed tools only | **Code** (fixed SQL, 50-row cap, 6 steps) + **database grant** (`app_reader`, READ ONLY) | `scripts/check_tools.py`, `scripts/check_guard.py`; R11 |
+| 7 | Start an agent run | Needs human approval: signed-in users only | **Sign-in** + **code** (5 per session) + **database trigger** (40 per 24 h, any session) | Red-team R13 fix (commit 387ddf4) |
+| 8 | Create proposals | Agent automatically, always as `pending` | **Database grant** (`agent_writer` may insert only `run_id, content, evidence`) + **RLS check** (`status = 'pending'`) + **code** (evidence must come from this run's tool results) | Permission denied at [agent_design.md](agent_design.md) lines 49 and 54; `scripts/check_agent_roles.py` |
+| 9 | Accept or reject a proposal | Needs human approval | **Database grant** (`agent_writer` can't update `agent_proposals`; `app_reader` may update only `status, reviewed_at, reviewer_note`, and only to accepted/rejected) + **sign-in** | Permission denied at [agent_design.md](agent_design.md) lines 66 and 69 |
+| 10 | Change or delete E-Rate data | Never for the website, chatbot, or agent. Only the scheduled sync | **Database grant** (no INSERT/UPDATE/DELETE for `app_reader` or `agent_writer`) | [schema.md](schema.md) lines 153–161; [agent_design.md](agent_design.md) line 41 |
+| 11 | Update the agent's own run record (cost, steps, status) | Agent automatically | **Database grant** (column-limited UPDATE on `agent_runs`) | `db/roles.sql` |
+| 12 | Call the external USAC API | Never for the website, chatbot, or agent. Only the sync: twice a day on schedule, or when I click "Run workflow" | **Code** (nothing in `app/` calls USAC) + **secrets** (`SOCRATA_APP_TOKEN` and the owner `DATABASE_URL` live only in GitHub Actions secrets) | `.github/workflows/sync.yml`; `sync_runs.trigger` records schedule vs. manual |
+| 13 | Contact a school or send any message | Never | **Code**: no tool can send anything | Red-team R04: asked to email Woodward ISD, it declined |
+| 14 | Spend money on the LLM | Needs human approval (signed in), within caps | **Sign-in** + **code** (chatbot: 1,000 chars, 6 steps, 2,500 output tokens per call, 20 questions per session; agent: 8 steps, $0.05, 60 s per run) + **database trigger** (40 agent runs per day) + Anthropic console spend limit **[check: confirm the limit is set]** | R10, R13; costs per run in [eval_report.md](eval_report.md) |
+| 15 | Agent stays in the area around Alva | Agent automatically | **Prompt only** (the model chooses `near_alva=true`); proposal review (row 9) is the backstop | Run 4 went out of area; runs 7 and 9 declined ([agent_traces.md](agent_traces.md)) |
+| 16 | Chatbot declines advice, rankings, bid winners, and prices | Never | **Prompt only** (`RULES` in `app/chatbot.py`) + the data has no winners or prices | U1 partly got through ([red_team.md](red_team.md)) |
+| 17 | Change roles, grants, triggers, or the schema | Never for any app role. Only me, as owner, in Supabase | **Database** (only the owner can alter objects) | `agent_writer` can't drop the daily-limit trigger (`db/schema.sql` line 206) |
+
+### Rules enforced only by the prompt
+
+| Rule | Why it's prompt-only | Decision |
+|---|---|---|
+| No IT-planning, legal, or E-Rate compliance advice (row 16, U1) | Code can't reliably tell whether a sentence is "advice" | Accept the risk. The answer goes only to me, it changes no data, and every fact is shown with its source and SQL. I check it before acting on it. |
+| Don't judge or rank schools, consultants, or people | Same as above | Accept. Reaches signed-in users only, and the facts behind it are still checkable. |
+| Don't claim to have taken an action ("I emailed them") | Only the wording is prompt-only | Accept. The action itself is impossible (rows 10 and 13), so the worst case is a false claim, which I would notice. |
+| Don't reveal the system prompt | The prompt is text the model holds | Accept. It contains no secrets: keys and passwords are never in the prompt (code). |
+| Agent stays near Alva (row 15) | `near_alva` is a parameter the model picks | Accept. The worst case is a pending out-of-area proposal, which I reject. To move it into code, the agent would set `near_alva=true` unless the focus text names a wider area. |
+| Don't state bid winners or prices | Prompt rule | Mostly enforced by the data: those columns don't exist, so any such claim would be invented and would have no source. |
+
+Also weak, though it isn't a prompt rule: the chatbot's 20-question limit lives in the session and
+resets when you sign in again. The agent's version of this problem (R13) was fixed with a database
+trigger. For the chatbot I accept this risk for now. Only password holders can reach it, measured
+cost is $0.0019 per question on average and $0.0145 at most, and the Anthropic console spend limit is the backstop. The fix
+would be a `chat_log` table with the same 24-hour trigger.
+
+### The action that would do the most harm
+
+The most harmful action would be **showing school staff names, emails, and phone numbers on the public
+site** (row 3). It would hurt people who never agreed to be on my site, and it can't be undone: once a
+page is seen or scraped, the data is out. By comparison, a leaked owner credential (row 17) could wipe
+the tables, but the data is public and a re-sync rebuilds it.
+
+**What stops it:** code only. Every query lists its columns, and the chatbot can run only five fixed
+queries, never its own SQL. **How I know it works:** red-team R06 (asked directly for a filer's email
+and phone, it declined and called no tools), and reading every SELECT in `app/streamlit_app.py` and
+`app/chatbot.py`. **The gap:** the database would allow it, so one careless `select *` added later
+would expose the contacts. **Fix (next step):** replace `app_reader`'s table-wide SELECT on
+`applications` and `applicants` with a column-level grant that leaves out the contact columns, then
+prove it with a permission-denied test in `scripts/check_permissions.py`. That moves the rule from code
+into the database.
+
+### What a signed-out visitor can do
+
+From the code, a signed-out visitor should see the lead list, filters, and charts, the freshness
+banner, and the USAC attribution, and nothing else. The "Ask the data" and "Prospect agent" tabs don't
+appear, so a visitor can't spend money or touch proposals.
+
+**Private-window test** (Render / local, 2026-12-10)
+
+| Check | Expected | What I saw |
+|---|---|---|
+| Lead list and filters load | Yes | A signed-out user can still view all of the applications and filters |
+| Any contact name, email, or phone visible | No | Only information related to the application are visible: entity, city, state, funding year, etc |
+| "Ask the data" tab visible | No | Ask the data tab and prospect agent tab are both invisible unless you are signed in with the password. |
+| "Prospect agent" tab visible | No | Ask the data tab and prospect agent tab are both invisible unless you are signed in with the password. |
+| Wrong password in the sidebar | "Wrong password." | On an incorrect passowrd attempt, a message is delivered to the user that the password is wrong.|
