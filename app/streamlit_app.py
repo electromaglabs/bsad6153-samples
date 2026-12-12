@@ -114,8 +114,19 @@ def load_sync_status():
     )
 
 
+def name_pattern(search):
+    """ILIKE pattern for the applicant-name search, shared by the cards and the table.
+
+    LIKE wildcards are escaped, so a visitor's "%" or "_" is matched literally.
+    """
+    escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
-def load_summary(towns):
+def load_summary(towns, search):
+    # Same towns and name search as the table (peer review J2). Not the "Open for bidding only"
+    # switch: the cards already split all filings from open ones.
     return _run(
         f"""
         select
@@ -128,15 +139,14 @@ def load_summary(towns):
         where upper(ap.city) || ', ' || ap.state = any(%(towns)s)
           and a.status = 'Certified'
           and a.certified_at >= now() - interval '12 months'
+          and (%(search)s = '' or ap.name ilike %(pattern)s)
         """,
-        {"towns": list(towns)},
+        {"towns": list(towns), "search": search, "pattern": name_pattern(search)},
     )
 
 
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
 def load_near_me(towns, open_only, search):
-    # Escape LIKE wildcards so a visitor's "%" or "_" is matched literally.
-    escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return _run(
         f"""
         select
@@ -165,7 +175,7 @@ def load_near_me(towns, open_only, search):
         group by a.application_id, ap.applicant_id
         order by a.allowable_contract_date, ap.name
         """,
-        {"towns": list(towns), "open_only": open_only, "search": search, "pattern": f"%{escaped}%"},
+        {"towns": list(towns), "open_only": open_only, "search": search, "pattern": name_pattern(search)},
     )
 
 
@@ -340,13 +350,16 @@ def near_me_view():
         st.info("Choose at least one town to see applications.")
         return None
 
-    summary = safe(load_summary, tuple(towns))
+    summary = safe(load_summary, tuple(towns), search)
     if summary is not None and not summary.empty:
         s = summary.iloc[0]
         m1, m2, m3 = st.columns(3)
         m1.metric("Filed in the last 12 months", int(s["filed_12_months"]))
         m2.metric("Open for bidding now", int(s["open_now"]))
         m3.metric("Closing within 14 days", int(s["closing_14_days"]))
+        st.caption(
+            "Counts for the selected towns and search. The 'Open for bidding only' switch affects the table only."
+        )
 
     rows = safe(load_near_me, tuple(towns), open_only, search)
     if rows is None:
