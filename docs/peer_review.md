@@ -42,7 +42,7 @@ Julia's review, posted 2026-12-07: https://github.com/electromaglabs/bsad6153-sa
 
 | # | Her point | What I did, or why not |
 |---|---|---|
-| J1 | No noindex tag in my page's head (she offered hers, lines 39–52). | ___ |
-| J2 | The three summary cards don't follow the search box (or the "Open for bidding only" switch). | ___ |
-| J3 | The table's "Filed" column uses Eastern time but the detail panel's "Application date" uses Central (lines 144 and 408). | ___ |
-| J4 | The caption under "Applications near me" doesn't change when a column is re-sorted. | ___ |
+| J1 | No noindex tag in my page's head (she offered hers, lines 39–52). | Added noindex tags per her request commit 75203e9|
+| J2 | The three summary cards don't follow the search box (or the "Open for bidding only" switch). | Changed the summary cards to follow both the search boxes and the towns choice, I chose not to tie them to the open bidding switch because the cards already split all filings from open ones, provided a caption for clarity. commit c2031b3|
+| J3 | The table's "Filed" column uses Eastern time but the detail panel's "Application date" uses Central (lines 144 and 408). | Had both the tables and the details panel both use USAC eastern time. commit 95ea908|
+| J4 | The caption under "Applications near me" doesn't change when a column is re-sorted. | Adjusted the caption to more properly explain how the applications are originally sorted, noting that re sorting will change that original sort. commit 8294642|
