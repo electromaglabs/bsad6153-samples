@@ -67,12 +67,12 @@ TODAY_SQL = "(now() at time zone 'America/Chicago')::date"
 CONSULTANT_NAME_SQL = (
     "coalesce(nullif(split_part(trim(both '{}' from a.consulting_firm_data), '|', 1), ''), '(no consultant)')"
 )
-# "Near Alva" = a hand-made list of towns about an hour's drive from Alva, OK (golden question Q05).
+# "Near Alva" = a hand-made list of towns within driving distance from Alva, OK (golden question Q05).
 # It is an approximation, not a measured drive time. The website imports this same list.
 NEAR_ALVA_TOWNS = [
     "ALVA, OK", "WAYNOKA, OK", "CHEROKEE, OK", "BURLINGTON, OK", "ALINE, OK", "FAIRVIEW, OK",
     "ENID, OK", "KREMLIN, OK", "LAHOMA, OK", "DRUMMOND, OK", "RINGWOOD, OK", "WOODWARD, OK",
-    "BUFFALO, OK", "SEILING, OK", "MEDICINE LODGE, KS", "KIOWA, KS", "COLDWATER, KS",
+    "BUFFALO, OK", "SEILING, OK", "PERRY, OK", "MEDICINE LODGE, KS", "KIOWA, KS", "COLDWATER, KS",
 ]  # fmt: skip
 STATES = ["OK", "KS"]  # the only states the sync downloads (ingest/fetch.py)
 FUNDING_YEARS = [2026, 2027]
@@ -487,7 +487,7 @@ TOOLS = [
             "properties": {
                 "near_alva": {
                     "type": "boolean",
-                    "description": "true = only the hand-made list of 17 towns about an hour from Alva, OK. "
+                    "description": "true = only the hand-made list of 18 towns about an hour from Alva, OK. "
                     "Default false.",
                 },
                 "state": _NULLABLE_STATE,
