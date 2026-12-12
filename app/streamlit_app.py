@@ -43,6 +43,10 @@ FRESHNESS_HOURS = float(os.environ.get("FRESHNESS_HOURS", "44"))
 CACHE_TTL_SECONDS = 60 * 60
 
 LOCAL_TZ = ZoneInfo("America/Chicago")  # Shown to visitors; NexTech is in Oklahoma.
+# Filing dates are shown as USAC records them, in US Eastern, in both the table and the detail
+# panel (peer review J3). USAC's earliest bid date is that Eastern date + 28 days.
+USAC_TZ_NAME = "America/New_York"
+USAC_TZ = ZoneInfo(USAC_TZ_NAME)
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -141,7 +145,7 @@ def load_near_me(towns, open_only, search):
             initcap(ap.city)                               as city,
             ap.state,
             a.funding_year,
-            (a.certified_at at time zone 'America/New_York')::date as certified,
+            (a.certified_at at time zone '{USAC_TZ_NAME}')::date as certified,
             a.allowable_contract_date                      as bid_deadline,
             a.allowable_contract_date - {TODAY_SQL}        as days_left,
             {CONSULTANT_NAME_SQL}                          as consultant,
@@ -367,7 +371,9 @@ def near_me_view():
             "city": "City",
             "state": "State",
             "funding_year": st.column_config.NumberColumn("Funding year", format="%d"),
-            "certified": st.column_config.DateColumn("Filed", format="MMM D, YYYY"),
+            "certified": st.column_config.DateColumn(
+                "Filed", format="MMM D, YYYY", help="Date as USAC records it (US Eastern)."
+            ),
             "bid_deadline": st.column_config.DateColumn("Bid deadline", format="MMM D, YYYY"),
             "days_left": st.column_config.NumberColumn("Days left", format="%d"),
             "consultant": "Consultant",
@@ -405,7 +411,11 @@ def detail_view(application_number):
         )
         d1, d2, d3, d4 = st.columns(4)
         d1.metric("Application #", a["application_number"])
-        d2.metric("Application date", a["certified_at"].astimezone(LOCAL_TZ).strftime("%b %d, %Y"))
+        d2.metric(
+            "Application date",
+            a["certified_at"].astimezone(USAC_TZ).strftime("%b %d, %Y"),
+            help="Date as USAC records it (US Eastern).",
+        )
         d3.metric("Bid deadline", a["allowable_contract_date"].strftime("%b %d, %Y"))
         days = int(a["days_left"])
         d4.metric("Days left", days if days >= 0 else "Closed")
