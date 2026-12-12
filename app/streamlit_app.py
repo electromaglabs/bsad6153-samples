@@ -336,7 +336,7 @@ def near_me_view():
     st.subheader("Applications near me")
     st.caption(
         "Certified Form 470s filed in the last 12 months by schools and libraries about an hour from Alva, OK. "
-        "Sorted by bid deadline, soonest first."
+        "Starts sorted by bid deadline, soonest first; click a column heading to re-sort."
     )
     c1, c2, c3 = st.columns([3, 2, 1.2], vertical_alignment="bottom")
     with c1:
