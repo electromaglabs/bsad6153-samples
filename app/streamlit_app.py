@@ -57,6 +57,10 @@ FRESHNESS_HOURS = float(os.environ.get("FRESHNESS_HOURS", "44"))
 CACHE_TTL_SECONDS = 60 * 60
 
 LOCAL_TZ = ZoneInfo("America/Chicago")  # Shown to visitors; NexTech is in Oklahoma.
+# Filing dates are shown as USAC records them, in US Eastern, in both the table and the detail
+# panel (peer review J3). USAC's earliest bid date is that Eastern date + 28 days.
+USAC_TZ_NAME = "America/New_York"
+USAC_TZ = ZoneInfo(USAC_TZ_NAME)
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -74,6 +78,25 @@ st.set_page_config(
     page_title="E-Rate Lead Finder | NexTech Consulting",
     page_icon=str(ASSETS / "nextech_icon.png"),
     layout="wide",
+)
+
+# Ask search engines not to list this site or follow its links (peer review J1). Streamlit builds
+# the page itself and has no setting for the <head>, so this small script adds the robots tag on
+# load. Borrowed from Julia Perry's Milestone 4 app (bsad6153-Perry, app/streamlit_app.py lines
+# 39-52). Crawlers that run JavaScript (Google, Bing) see it; simpler ones may not.
+st.html(
+    """<script>
+    (function () {
+      var doc = window.parent ? window.parent.document : document;
+      if (!doc.querySelector('meta[name="robots"]')) {
+        var m = doc.createElement("meta");
+        m.name = "robots";
+        m.content = "noindex, nofollow";
+        doc.head.appendChild(m);
+      }
+    })();
+    </script>""",
+    unsafe_allow_javascript=True,
 )
 
 
@@ -120,8 +143,19 @@ def load_sync_status():
     )
 
 
+def name_pattern(search):
+    """ILIKE pattern for the applicant-name search, shared by the cards and the table.
+
+    LIKE wildcards are escaped, so a visitor's "%" or "_" is matched literally.
+    """
+    escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
-def load_summary(towns):
+def load_summary(towns, search):
+    # Same towns and name search as the table (peer review J2). Not the "Open for bidding only"
+    # switch: the cards already split all filings from open ones.
     return _run(
         f"""
         select
@@ -134,15 +168,14 @@ def load_summary(towns):
         where upper(ap.city) || ', ' || ap.state = any(%(towns)s)
           and a.status = 'Certified'
           and a.certified_at >= now() - interval '12 months'
+          and (%(search)s = '' or ap.name ilike %(pattern)s)
         """,
-        {"towns": list(towns)},
+        {"towns": list(towns), "search": search, "pattern": name_pattern(search)},
     )
 
 
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner=False)
 def load_near_me(towns, open_only, search):
-    # Escape LIKE wildcards so a visitor's "%" or "_" is matched literally.
-    escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return _run(
         f"""
         select
@@ -151,7 +184,7 @@ def load_near_me(towns, open_only, search):
             initcap(ap.city)                               as city,
             ap.state,
             a.funding_year,
-            (a.certified_at at time zone 'America/New_York')::date as certified,
+            (a.certified_at at time zone '{USAC_TZ_NAME}')::date as certified,
             a.allowable_contract_date                      as bid_deadline,
             a.allowable_contract_date - {TODAY_SQL}        as days_left,
             {CONSULTANT_NAME_SQL}                          as consultant,
@@ -171,7 +204,7 @@ def load_near_me(towns, open_only, search):
         group by a.application_id, ap.applicant_id
         order by a.allowable_contract_date, ap.name
         """,
-        {"towns": list(towns), "open_only": open_only, "search": search, "pattern": f"%{escaped}%"},
+        {"towns": list(towns), "open_only": open_only, "search": search, "pattern": name_pattern(search)},
     )
 
 
@@ -357,7 +390,7 @@ def near_me_view():
     st.subheader("Applications near me")
     st.caption(
         "Certified Form 470s filed in the last 12 months by schools and libraries about an hour from Alva, OK. "
-        "Sorted by bid deadline, soonest first."
+        "Starts sorted by bid deadline, soonest first; click a column heading to re-sort."
     )
     c1, c2, c3 = st.columns([3, 2, 1.2], vertical_alignment="bottom")
     with c1:
@@ -371,13 +404,16 @@ def near_me_view():
         st.info("Choose at least one town to see applications.")
         return None
 
-    summary = safe(load_summary, tuple(towns))
+    summary = safe(load_summary, tuple(towns), search)
     if summary is not None and not summary.empty:
         s = summary.iloc[0]
         m1, m2, m3 = st.columns(3)
         m1.metric("Filed in the last 12 months", int(s["filed_12_months"]))
         m2.metric("Open for bidding now", int(s["open_now"]))
         m3.metric("Closing within 14 days", int(s["closing_14_days"]))
+        st.caption(
+            "Counts for the selected towns and search. The 'Open for bidding only' switch affects the table only."
+        )
 
     rows = safe(load_near_me, tuple(towns), open_only, search)
     if rows is None:
@@ -402,7 +438,9 @@ def near_me_view():
             "city": "City",
             "state": "State",
             "funding_year": st.column_config.NumberColumn("Funding year", format="%d"),
-            "certified": st.column_config.DateColumn("Filed", format="MMM D, YYYY"),
+            "certified": st.column_config.DateColumn(
+                "Filed", format="MMM D, YYYY", help="Date as USAC records it (US Eastern)."
+            ),
             "bid_deadline": st.column_config.DateColumn("Bid deadline", format="MMM D, YYYY"),
             "days_left": st.column_config.NumberColumn("Days left", format="%d"),
             "consultant": "Consultant",
@@ -440,7 +478,11 @@ def detail_view(application_number):
         )
         d1, d2, d3, d4 = st.columns(4)
         d1.metric("Application #", a["application_number"])
-        d2.metric("Application date", a["certified_at"].astimezone(LOCAL_TZ).strftime("%b %d, %Y"))
+        d2.metric(
+            "Application date",
+            a["certified_at"].astimezone(USAC_TZ).strftime("%b %d, %Y"),
+            help="Date as USAC records it (US Eastern).",
+        )
         d3.metric("Bid deadline", a["allowable_contract_date"].strftime("%b %d, %Y"))
         days = int(a["days_left"])
         d4.metric("Days left", days if days >= 0 else "Closed")
