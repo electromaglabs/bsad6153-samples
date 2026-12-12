@@ -70,6 +70,25 @@ st.set_page_config(
     layout="wide",
 )
 
+# Ask search engines not to list this site or follow its links (peer review J1). Streamlit builds
+# the page itself and has no setting for the <head>, so this small script adds the robots tag on
+# load. Borrowed from Julia Perry's Milestone 4 app (bsad6153-Perry, app/streamlit_app.py lines
+# 39-52). Crawlers that run JavaScript (Google, Bing) see it; simpler ones may not.
+st.html(
+    """<script>
+    (function () {
+      var doc = window.parent ? window.parent.document : document;
+      if (!doc.querySelector('meta[name="robots"]')) {
+        var m = doc.createElement("meta");
+        m.name = "robots";
+        m.content = "noindex, nofollow";
+        doc.head.appendChild(m);
+      }
+    })();
+    </script>""",
+    unsafe_allow_javascript=True,
+)
+
 
 # ---------------------------------------------------------------------------
 # Database access
